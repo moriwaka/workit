@@ -1,7 +1,7 @@
 import {poses, gear, zones, phases, levels, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=17';
 import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, menuMinutes, setLabels, sideSwitchSeconds, selectedTrainingTypes} from './planner.js?v=23';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=24';
-import {Guide} from './guide.js?v=26';
+import {Guide} from './guide.js?v=27';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=17';
 import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=12';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
@@ -37,11 +37,12 @@ const checkbox = (key, label, checked, name, kind='checkbox') =>
   `<label class="choice"><input type="${kind}" name="${name}" value="${escape(key)}" ${checked ? 'checked' : ''}><span>${escape(label)}</span></label>`;
 const choices = (table, active, name, kind) => Object.entries(table).map(([key,label]) => checkbox(key,label,active.includes(key),name,kind)).join('');
 const clock = sec => `${Math.floor(Math.max(0,sec)/60)}:${String(Math.max(0,sec)%60).padStart(2,'0')}`;
-const humanTime = sec => `${Math.floor(sec/60)}分${sec%60 ? `${sec%60}秒` : ''}`;
+const humanTime = sec => sec>0 && sec<60 ? `${sec}秒` : `${Math.floor(sec/60)}分${sec%60 ? `${sec%60}秒` : ''}`;
 const formatDate = date => new Intl.DateTimeFormat('ja-JP',{dateStyle:'medium',timeStyle:'short'}).format(new Date(date));
 const trainingTypeLabel = settings => selectedTrainingTypes(settings).map(type=>trainingTypes[type]).join('＋');
 
-function snackbar(message) {
+function snackbar(message, {keepOnNavigation = false} = {}) {
+  notice.toggleAttribute('data-keep-on-navigation',keepOnNavigation);
   notice.hidden = false;
   notice.textContent = message;
   clearTimeout(messageTimer);
@@ -53,7 +54,7 @@ function save() {
     localStorage.setItem(storageKey,JSON.stringify(data));
     return true;
   } catch {
-    snackbar('ブラウザに保存できません。設定画面からバックアップを保存できます。');
+    snackbar('ブラウザに保存できません。設定画面からバックアップを保存できます。',{keepOnNavigation:true});
     return false;
   }
 }
@@ -119,15 +120,17 @@ function sourceLink(key, text) {
   return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(text ?? label)}</a>`;
 }
 
-function description(item) {
+function description(item, {compact = false} = {}) {
   const entry = evidence[item.id];
   const sources = entry.refs.filter(key=>key!==curatedSource[item.id]).map(key => '<li>'+sourceLink(key)+'</li>').join('');
+  const metadata = `<p class="subtle"><strong>主に使う・伸ばす部位</strong>　${escape(entry.target)}</p>
+    <p class="subtle"><strong>強度の目安</strong>　${escape(intensity[item.type])}</p>`;
   return `<ol>${item.steps.map(step => `<li>${escape(step)}</li>`).join('')}</ol>
-    <p class="subtle"><strong>主に使う・伸ばす部位</strong>　${escape(entry.target)}</p>
-    <p class="subtle"><strong>強度の目安</strong>　${escape(intensity[item.type])}</p>
     <p class="alert">${escape(item.cue)}</p>
+    ${compact ? '' : metadata}
     ${entry.demo ? `<p class="demo-reference">${sourceLink(entry.demo,'参考イラストを開く（外部サイト）')}</p>` : ''}
-    <details class="move-sources"><summary>種目名・参考資料</summary>
+    <details class="move-sources"><summary>${compact ? '部位・強度・参考資料' : '種目名・参考資料'}</summary>
+      ${compact ? metadata : ''}
       ${entry.name ? `<p class="subtle">${escape(entry.name)}</p>` : ''}
       ${curatedSource[item.id] ? `<p class="subtle">種目の出典　${sourceLink(curatedSource[item.id])}</p>` : ''}
       <p class="subtle">表示する回数や秒数は、workit での開始目安です。</p>
@@ -147,37 +150,52 @@ function details(item) {
   return [libraryPoses[item.pose], ...item.gear.map(key => gear[key])].join(' · ');
 }
 
-const hero = `<section class="hero">
-  <div class="hero-copy"><h1>自宅トレーニング</h1><p>運動の種類と今日できる姿勢を選び、動きと音声のガイドに沿って進めます。</p></div>
-  <svg class="hero-art" viewBox="0 0 520 225" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <ellipse cx="377" cy="113" rx="164" ry="99" fill="#402860"/>
-    <ellipse cx="377" cy="113" rx="180" ry="117" fill="none" stroke="#674d8b" stroke-width="1"/>
-    <ellipse cx="377" cy="113" rx="198" ry="135" fill="none" stroke="#543b75" stroke-width="1"/>
-    <path d="M18 125h103l18-27 32 42 26-91 39 123 31-81 22 34h225" fill="none" stroke="#614780" stroke-width="2"/>
-    <path d="M264 127h37l22-29 22 45 29-75 30 88 22-29h55" fill="none" stroke="#f5a282" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="374" cy="68" r="5" fill="#ffe4d8"/><circle cx="481" cy="127" r="4" fill="#f5a282"/>
-  </svg>
-</section>`;
-
-function renderPlan() {
-  planSuggestions = [];
-  app.innerHTML = hero + `<div class="layout">
-  <form id="plan-form" class="panel stack">
-    <h2>メニュー作成</h2>
-    <fieldset><legend>運動の種類</legend><div class="chips">${choices(trainingTypes,selectedTrainingTypes(options),'type')}</div></fieldset>
-    <fieldset><legend>所要時間の目安</legend><div class="chips">${menuMinutes.map(n => checkbox(n,`${n}分`,options.minutes===n,'minutes','radio')).join('')}</div></fieldset>
-    <fieldset><legend>今日できる姿勢</legend><div class="chips">${choices(selectablePoses,options.poses,'pose')}</div></fieldset>
-    <div class="chips">${checkbox('yes','ジャンプなし',options.noJump,'noJump')}</div>
-    <div class="subtle plan-settings"><p>強度 ${levels[data.settings.level]}　·　道具 ${data.settings.gear.map(key => gear[key]).join('、') || 'なし'}　<a href="#settings">変更</a></p>
-      <p>除外中の部位 ${data.settings.blocked.map(key=>zones[key]).join('、') || 'なし'}</p></div>
-    <button class="btn primary wide" type="submit">メニューを作る <span aria-hidden="true">→</span></button>
-  </form>
-  <section id="plan-result" class="panel" aria-label="作成したメニュー">${planResult()}</section></div>`;
+function poseSummary() {
+  if (options.poses.length === Object.keys(selectablePoses).length) return 'すべての姿勢';
+  if (!options.poses.length) return '姿勢を選択してください';
+  return options.poses.length === 1 ? selectablePoses[options.poses[0]] : `${options.poses.length}種類の姿勢`;
 }
 
-function planResult() {
-  return plan ? planMarkup() : `<div class="section-title"><h2>トレーニングメニュー</h2></div>
-    ${failedOptions ? limitationNotice(failedOptions,null) : '<div class="empty"><p>運動の種類・時間・姿勢を選んで、今日のメニューを作りましょう。</p><p>先に動きを確認するなら、<a href="#library">種目ライブラリへ</a>。</p></div>'}`;
+function constraintsSummary() {
+  return [poseSummary(),options.noJump ? 'ジャンプなし' : 'ジャンプ可'].join(' · ');
+}
+
+function renderPlan({showRoutine = false} = {}) {
+  planSuggestions = [];
+  const form = `<form id="plan-form" class="stack">
+    <fieldset><legend>使える時間</legend><div class="chips time-choices">${menuMinutes.map(n => checkbox(n,`${n}分`,options.minutes===n,'minutes','radio')).join('')}</div></fieldset>
+    <fieldset><legend>運動の種類</legend><div class="chips">${choices(trainingTypes,selectedTrainingTypes(options),'type')}</div></fieldset>
+    <details class="plan-constraints">
+      <summary>姿勢・運動条件 <span class="subtle" id="pose-summary">${escape(constraintsSummary())}</span></summary>
+      <div class="stack">
+        <fieldset><legend>今日できる姿勢</legend><div class="chips">${choices(selectablePoses,options.poses,'pose')}</div></fieldset>
+        <div class="chips">${checkbox('yes','ジャンプなし',options.noJump,'noJump')}</div>
+        <div class="subtle plan-settings">
+          <p>${levels[data.settings.level]} · 道具 ${data.settings.gear.map(key=>gear[key]).join('、') || 'なし'}</p>
+          ${data.settings.blocked.length ? `<p>負荷を避ける部位 ${data.settings.blocked.map(key=>zones[key]).join('、')}</p>` : ''}
+          <a href="#settings">ふだんの条件を変更</a>
+        </div>
+      </div>
+    </details>
+    <button class="btn primary wide" type="submit">${plan ? 'メニューを作り直す' : 'メニューを作る'}</button>
+  </form>`;
+  app.innerHTML = `<div class="plan-page">
+    <header class="page-head"><h1>トレーニング</h1></header>
+    <div class="plan-layout${plan ? ' has-plan' : ''}">
+      ${plan ? `<details class="panel plan-editor"><summary>メニュー作成の条件
+        <span class="subtle" id="plan-selection">${escape(selectionSummary())}</span></summary>${form}</details>`
+        : `<section class="panel plan-editor" aria-label="メニュー作成">${form}</section>`}
+      <section id="plan-result" aria-label="作成したメニュー"${plan || failedOptions ? ' class="panel"' : ' hidden'}>${planResult(showRoutine)}</section>
+    </div></div>`;
+}
+
+function selectionSummary() {
+  return [`${options.minutes}分`,trainingTypeLabel(options)].filter(Boolean).join(' · ');
+}
+
+function planResult(showRoutine = false) {
+  if (plan) return planMarkup(showRoutine);
+  return failedOptions ? `<h2>メニューを作れませんでした</h2>${limitationNotice(failedOptions,null)}` : '';
 }
 
 function focusPlanResult() {
@@ -210,23 +228,26 @@ function mainCount(rows) {
   return `${count}種目${main.length>count ? `・計${main.length}セット` : ''}`;
 }
 
-function planMarkup() {
+function planMarkup(showRoutine) {
   const time = estimate(plan.rows);
   const labels = setLabels(plan.rows);
   const breakdown = workoutBreakdown(plan.rows);
   const previousResults = latestExerciseResults(data.history);
   const unavailable = validPlan() ? '' : 'disabled';
-  return `<div class="section-title"><h2>${escape(plan.name)}</h2><span class="badge">約${humanTime(time)}</span></div>
-    <p class="subtle">${mainCount(plan.rows)} ＋ 準備運動・整理運動　·　種目名を押すと動き・負荷部位・出典を確認できます</p>
+  return `<div class="plan-overview">
+      <h2>${escape(plan.name)}</h2>
+      <p class="plan-time"><span>約</span> ${humanTime(time)}</p>
+      <p class="subtle">休憩・左右の切り替えを含む目安</p>
+    </div>
+    ${planNotice()}
+    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('保存','save-dialog','','',`aria-label="メニューを保存" ${unavailable}`)}</div>
     <section class="workout-overview" aria-label="メニューの時間配分">
       <div class="phase-strip" aria-hidden="true">${breakdown.map(block=>`<span class="phase-${block.phase}" style="flex:${block.percent}"></span>`).join('')}</div>
-      <dl class="phase-totals">${breakdown.map(block=>`<div class="phase-total-${block.phase}"><dt>${phases[block.phase]}</dt><dd>${humanTime(block.seconds)}</dd></div>`).join('')}</dl>
-      <p class="subtle">休憩・左右の切り替えを含む目安</p>
+      <dl class="phase-totals">${breakdown.map(block=>`<div><dt>${block.phase==='main' ? '本編' : phases[block.phase]}</dt><dd>${humanTime(block.seconds)}</dd></div>`).join('')}</dl>
     </section>
-    ${planNotice()}
-    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('メニューを保存','save-dialog','','',unavailable)}</div>
-    ${Object.entries(phases).map(([phase,label]) => `<section class="routine-section"><h3>${label}${phase==='main' ? '' :
-      ` · 約${humanTime(breakdown.find(block=>block.phase===phase)?.seconds ?? 0)}`}</h3>
+    <details class="routine-details"${showRoutine ? ' open' : ''}>
+      <summary>種目と順番 <span class="subtle">本編 ${mainCount(plan.rows)}</span></summary>
+      ${Object.entries(phases).map(([phase,label]) => `<section class="routine-section"><h3>${label}</h3>
       ${plan.rows.map((row,index) => {
         const item = exercises[row.id];
         const kind = ['warm','cool'].includes(item.type) ? item.type : 'main';
@@ -241,7 +262,7 @@ function planMarkup() {
           ${previousLabel ? `<div class="move-meta">${previousLabel}</div>` : ''}</div>
           <span class="badge">${duration(row)}</span>${button('差し替え','replace','small',index, `aria-label="${escape(item.name)}${set}を差し替え"`)}</div>`;
       }).join('')}</section>`).join('')}
-    `;
+    </details>`;
 }
 
 function planNotice() {
@@ -267,9 +288,7 @@ function limitationNotice(request, rows) {
     sequence:`条件に合う本編の候補は ${limitation.eligibleMain} 種目です。${request.minutes>=30 ? '自動作成では、各種目を最大3セットまで組み込みます。' : '各区間では立位の種目を先に、床の種目を後にまとめています。'}`,
     fit:'休憩・準備運動・整理運動を含めると、今の条件で本編まで組めません。'
   };
-  const summary = rows
-    ? `指定 ${request.minutes}分 → 約${humanTime(limitation.time)}${limitation.gap>75 ? `（約${humanTime(limitation.gap)}短い）` : ''}`
-    : `指定 ${request.minutes}分のメニューを作れませんでした`;
+  const summary = rows && limitation.gap>75 ? `指定の${request.minutes}分より約${humanTime(limitation.gap)}短くなりました。` : '';
   const missing = rows && limitation.missing.length ? `<p>${limitation.missing.map(type=>trainingTypes[type]).join('・')}の種目を組み込めませんでした。</p>` : '';
   const actions = planSuggestions.map((item,index)=>{
     const label = item.kind==='pose' ? `「${poses[item.value]}」を追加`
@@ -280,7 +299,7 @@ function limitationNotice(request, rows) {
     ? `<p>${rows ? '今のメニューで始めることもできます。' : ''}今日できる条件があれば、下のボタンで作り直せます。</p><div class="actions">${actions.join('')}</div>`
     : rows ? '<p>この時間でそのまま始められます。</p>'
       : ['types','poses'].includes(limitation.reason) ? '' : '<p>使える道具があれば <a href="#settings">設定</a> に追加するか、別の運動の種類・姿勢を選んでください。</p>';
-  return `<div class="alert plan-limit" role="region" aria-label="メニューの条件"><p><strong>${summary}</strong></p>
+  return `<div class="alert plan-limit" role="region" aria-label="メニューの条件">${summary ? `<p><strong>${summary}</strong></p>` : ''}
     ${missing}<p>${reasons[limitation.reason]}</p>${next}</div>`;
 }
 
@@ -296,12 +315,13 @@ function renderLibrary() {
     ${option(key,label+'（すべて）',libraryFilters.classification)}
     ${Object.entries(hiitSubgroups).filter(([,sub])=>sub.group===key)
       .map(([id,sub])=>option(id,sub.name,libraryFilters.classification)).join('')}</optgroup>`).join('');
-  const advanced = [libraryFilters.pose,libraryFilters.type,libraryFilters.classification,libraryFilters.availableOnly].some(Boolean);
+  const advanced = [libraryFilters.pose,libraryFilters.type,libraryFilters.classification].some(Boolean);
   app.innerHTML = `<section class="page library-page"><div class="page-head"><h1>種目ライブラリ</h1></div>
     <form id="library-filters" class="panel library-filters" role="search" aria-label="種目を検索">
       <label class="stack">種目名・部位・道具<input type="search" name="query" value="${escape(libraryFilters.query)}" placeholder="例：スクワット、太もも、道具なし" autocomplete="off"></label>
       <div class="library-quick">
-        <label><input type="checkbox" name="noJump" ${libraryFilters.noJump ? 'checked' : ''}>ジャンプなし</label>
+        ${checkbox('yes','設定に合う種目',libraryFilters.availableOnly,'available')}
+        ${checkbox('yes','ジャンプなし',libraryFilters.noJump,'noJump')}
       </div>
       <details class="library-advanced" ${advanced ? 'open' : ''}>
         <summary>詳しい絞り込み <span id="library-active-count"></span></summary>
@@ -310,8 +330,7 @@ function renderLibrary() {
           ${select('type','運動の種類',optionsFor(trainingTypes,libraryFilters.type))}
           ${select('classification','動きの分類',classifications)}
         </div>
-        <label><input type="checkbox" name="available" ${libraryFilters.availableOnly ? 'checked' : ''}>現在の設定でメニューに使える種目だけ</label>
-        <a href="#settings" class="subtle">運動の条件を設定</a>
+        <p class="library-filter-help subtle">「設定に合う種目」は道具・強度・除外条件を反映します。 <a href="#settings">運動の条件を変更</a></p>
       </details>
     </form>
     <div class="library-result-head">
@@ -333,9 +352,9 @@ function libraryEquipment(item) {
 function updateLibraryResults() {
   const matches = filterExercises(libraryFilters,data.settings);
   const {query,pose,type,classification,availableOnly,noJump} = libraryFilters;
-  const advancedCount = [pose,type,classification,availableOnly].filter(Boolean).length;
+  const advancedCount = [pose,type,classification].filter(Boolean).length;
   document.querySelector('#library-active-count').textContent = advancedCount ? `（${advancedCount}件を適用中）` : '';
-  document.querySelector('#library-reset').hidden = !(query || noJump || advancedCount);
+  document.querySelector('#library-reset').hidden = !(query || noJump || availableOnly || advancedCount);
   document.querySelector('#library-count').textContent = `${matches.length}種目`;
   document.querySelector('#library-table').hidden = !matches.length;
   document.querySelector('#library-empty').hidden = Boolean(matches.length);
@@ -361,20 +380,24 @@ function readLibraryFilters(form) {
 }
 
 function renderSaved() {
-  app.innerHTML = `<section class="page"><div class="page-head"><h1>保存メニュー</h1><a class="btn" href="#plan">メニュー作成</a></div>
-  <div class="stack">${data.saved.length ? data.saved.map(entry => `<article class="panel list-card">
-  <h2>${escape(entry.name)}</h2><p class="subtle">${trainingTypeLabel(entry.options)} · 約${humanTime(estimate(entry.rows))} · ${mainCount(entry.rows)}</p>
-  <div class="actions">${button('メニューを開く','open-plan','primary',entry.id)}${button('削除','delete-plan-dialog','danger',entry.id)}</div></article>`).join('') : '<p class="empty">保存したメニューはまだありません。</p>'}</div></section>`;
+  app.innerHTML = `<section class="page"><div class="page-head"><h1>保存メニュー</h1></div>
+  <div class="stack">${data.saved.length ? data.saved.map(entry => `<article class="panel list-card saved-menu">
+  <div><h2><button type="button" class="move-name" data-action="open-plan" data-value="${escape(entry.id)}">${escape(entry.name)}</button></h2>
+  <p class="subtle">約${humanTime(estimate(entry.rows))} · ${trainingTypeLabel(entry.options)} · ${mainCount(entry.rows)}</p></div>
+  ${button('削除','delete-plan-dialog','small',entry.id,`aria-label="${escape(entry.name)}を削除"`)}</article>`).join('') : '<div class="empty"><p>作成したメニューを保存すると、ここからもう一度開けます。</p><a class="btn" href="#plan">メニュー作成へ</a></div>'}</div></section>`;
 }
 
 function renderHistory() {
   const entries = [...data.history].sort((a,b)=>Date.parse(b.date)-Date.parse(a.date));
   const week = weeklyActivity(entries);
-  app.innerHTML = `<section class="page"><div class="page-head"><h1 id="history-title" tabindex="-1">トレーニング履歴</h1><a class="btn" href="#settings">バックアップ</a></div>
-  <div class="stack"><section class="panel list-card" aria-labelledby="weekly-activity-title">
+  app.innerHTML = `<section class="page"><div class="page-head"><h1 id="history-title" tabindex="-1">トレーニング履歴</h1></div>
+  <div class="stack"><section class="panel activity-overview" aria-labelledby="weekly-activity-title">
     <h2 id="weekly-activity-title">今週の運動</h2>
-    <p>実施 ${week.days}日 · 運動時間 ${humanTime(week.seconds)}</p>
-    <p class="subtle">月曜から日曜まで。途中終了までの運動時間も含みます。</p>
+    <dl class="activity-metrics">
+      <div><dt>運動した日</dt><dd>${week.days}日</dd></div>
+      <div><dt>運動時間</dt><dd>${humanTime(week.seconds)}</dd></div>
+    </dl>
+    <p class="subtle">月曜〜日曜 · 途中終了した分も含む</p>
   </section>
   ${entries.length ? `<table class="data-table history-table" aria-labelledby="history-title">
     <thead><tr><th scope="col">メニュー・日時</th><th scope="col">運動時間</th><th scope="col">結果</th></tr></thead>
@@ -383,7 +406,7 @@ function renderHistory() {
       <time class="subtle history-meta" id="history-date-${escape(entry.id)}" datetime="${escape(entry.date)}">${formatDate(entry.date)}</time></th>
       <td>${humanTime(entry.active)}</td>
       <td>${entry.ended ? '途中終了' : '終了'}${entry.rating ? `<span class="subtle history-meta">${ratingLabels[entry.rating]}</span>` : ''}</td></tr>`).join('')}
-    </tbody></table>` : '<p class="empty">トレーニングの記録はまだありません。</p>'}</div></section>`;
+    </tbody></table>` : '<div class="empty"><p>トレーニングの記録はまだありません。</p><a class="btn" href="#plan">メニュー作成へ</a></div>'}</div></section>`;
 }
 
 function historyDetail(id) {
@@ -453,57 +476,81 @@ function renderGuide(focus=false) {
   const guide = session;
   const item = guide.exercise;
   const next = guide.plan.rows[guide.index+1];
-  const nextSet = next ? setLabels(guide.plan.rows)[guide.index+1] : '';
+  const nextItem = next && exercises[next.id];
+  const nextSet = next && setLabels(guide.plan.rows)[guide.index+1];
   const preview = ['preview','rest','waiting'].includes(guide.phase);
   const resting = guide.phase==='rest';
-  const betweenExercises = resting || guide.phase==='waiting';
+  const pain = guide.phase==='pain';
   const exerciseName = escape(item.name) + (guide.setLabel ? ` · ${guide.setLabel}` : '');
-  const stage = {preview:'最初の種目',switch:'反対側へ切り替え',work:guide.phaseLabel,pain:'痛みで停止中'}[guide.phase];
-  const restBanner = betweenExercises ? `<section class="guide-rest ${resting ? '' : 'guide-rest-ended'}" aria-labelledby="guide-stage">
-    <div><h2 id="guide-stage" tabindex="-1">${resting ? '休憩中' : '休憩終了'}</h2>
-      <p>次は ${exerciseName}</p></div>
-    ${resting ? `<div class="rest-countdown"><span id="count-caption">${guide.paused ? '一時停止中' : '残り'}</span>
-      <span class="clock" id="count" role="timer"></span></div>` : guide.paused ? '<span>一時停止中</span>' : ''}
-    </section>` : '';
+  const stage = {
+    preview:'最初の種目', rest:'休憩中', waiting:'休憩終了',
+    switch:'反対側に切り替え', work:'運動中', pain:'痛みで停止中'
+  }[guide.phase];
+  const banner = guide.paused ? `一時停止中 · ${stage}` : stage;
+  const step = `${guide.index}:${guide.phase}`;
+  const moved = app.querySelector('.guide-grid')?.dataset.step!==step;
+
   let primary = '';
-  if (guide.phase==='pain') primary = button('トレーニングを終了','guide-end','danger');
-  else if (!guide.paused) {
-    if (preview && !guide.known) primary = button('動きがわかった','ack','primary');
-    else if (preview && guide.isMain && !guide.warmed) primary = button('準備運動を済ませた','confirm-warm','primary');
-    else if (preview && guide.needsPreparation) primary = button('準備できた','guide-ready','primary');
-    else if (guide.phase==='preview') primary = button('運動を開始','begin','primary');
-    else if (guide.phase==='work' && guide.row.reps) primary = button(guide.firstSide ? '片側を終えた' : '完了','done','primary');
-  }
-  const fixedControls = guide.phase==='pain'
-    ? primary + button('症状が落ち着いたので種目を飛ばす','pain-skip')
-    : primary + (guide.paused ? button('再開','resume','primary') : button('一時停止','pause'))
-      + `<div class="guide-skip" role="group" aria-label="スキップの操作">
-        ${button('スキップ','skip')}
-        ${checkbox('exclude','今後も除外',guide.skipOptions.has('exclude'),'skip-option')}
-        ${checkbox('pain','痛みがでた',guide.skipOptions.has('pain'),'skip-option')}
-      </div>`;
-  app.innerHTML = `<div class="guide-head"><h1>${guide.phaseLabel}</h1><div class="inline"><span class="subtle">${guide.index+1} / ${guide.plan.rows.length}</span>
+  if (pain) primary = button('トレーニングを終了','guide-end','danger');
+  else if (guide.paused) primary = button('再開','resume','primary');
+  else if (preview && !guide.known) primary = button('動きがわかった','ack','primary');
+  else if (preview && guide.isMain && !guide.warmed) primary = button('準備運動を済ませた','confirm-warm','primary');
+  else if (preview && guide.needsPreparation) primary = button('準備できた','guide-ready','primary');
+  else if (guide.phase==='preview') primary = button('運動を開始','begin','primary');
+  else if (guide.phase==='work' && guide.row.reps) primary = button(guide.firstSide ? '片側を終えた' : '完了','done','primary');
+
+  const fixedControls = pain
+    ? primary + button('症状が落ち着いたので次の種目へ','pain-skip')
+    : `<div class="guide-action-row">${primary}
+        ${guide.paused ? '' : button('一時停止','pause',primary ? '' : 'primary')}</div>
+      <div class="guide-action-row">
+        ${button('スキップ','skip-dialog','','','aria-haspopup="dialog"')}
+        ${button('痛みで停止','guide-pain','danger')}</div>`;
+
+  app.innerHTML = `<header class="guide-head"><h1>${guide.phaseLabel} <span>${guide.index+1} / ${guide.plan.rows.length}</span></h1><div class="inline">
     ${document.fullscreenEnabled ? button(document.fullscreenElement ? '全画面を閉じる' : '全画面','fullscreen','small','',`aria-pressed="${Boolean(document.fullscreenElement)}"`) : ''}
-    ${button('終了','guide-end-dialog','danger small')}</div></div>
+    ${button('終了','guide-end-dialog','small')}</div></header>
     <progress class="progress" value="${guide.index}" max="${guide.plan.rows.length}" aria-label="トレーニングの進行"></progress>
-    ${restBanner}
-    <div class="guide-grid">${diagram(item,item.sides && !guide.firstSide)}
-    <section class="panel guide-copy">
-      ${betweenExercises ? '<p class="mini">次の種目の動き</p>' : `<p class="mini" id="guide-stage" tabindex="-1">${guide.paused ? '一時停止中' : stage}</p>
-        <h2>${exerciseName}</h2>`}
-      <p class="subtle">${details(item)} · ${duration(guide.row)}</p>
-      ${betweenExercises ? '' : '<div class="scores"><span class="clock" id="count"></span><span class="subtle" id="count-caption"></span></div>'}
-      ${guide.phase === 'pain' ? '<p class="alert">運動を止めてください。強い痛み、胸の痛み、めまいなどがある場合は、セッションを終了してください。</p>' : description(item)}
-      ${preview && !guide.known ? '<p class="subtle">アニメと説明を確認してから「動きがわかった」を押してください。</p>' : ''}
-      ${preview && guide.isMain && !guide.warmed ? '<p class="alert">準備運動を飛ばしました。本編へ進む前に準備運動を済ませてください。</p>' : ''}
-      ${preview && guide.needsPreparation ? '<p class="alert">姿勢や道具が変わります。「準備できた」を押すまで次の種目は始まりません。</p>' : ''}
-      <div class="guide-next"><span class="mini">${next ? 'この種目の次' : '最後の種目'}</span><p>${next ? `${escape(exercises[next.id].name)}${nextSet ? ` · ${nextSet}` : ''}` : '終わったら、今日の記録を確認しましょう。'}</p>
-        ${next ? `<span class="subtle">${duration(next)} · 前に休憩 ${next.rest}秒${item.pose!==exercises[next.id].pose ? ` · ${libraryPoses[exercises[next.id].pose]}へ` : ''}</span>` : ''}</div>
-    </section></div>
+    <div class="guide-grid" data-step="${step}">
+      <section class="guide-status${resting ? ' is-rest' : ''}${pain ? ' is-pain' : ''}" aria-labelledby="guide-stage">
+        <p class="mini" id="guide-stage" tabindex="-1">${banner}</p>
+        <h2>${resting || guide.phase==='waiting' ? '<span class="next-prefix">次は </span>' : ''}${exerciseName}</h2>
+        <p class="subtle">${details(item)} · ${duration(guide.row)}</p>
+        ${guide.isTiming ? `<div class="scores"><span class="clock" id="count" role="timer"></span><span id="count-caption">${resting ? '休憩の残り時間' : ''}</span></div>` : ''}
+        ${pain ? '<p class="alert">運動を止めてください。強い痛み、胸の痛み、めまいなどがある場合は、セッションを終了してください。</p>' : ''}
+        ${preview && guide.isMain && !guide.warmed ? '<p class="alert">本編へ進む前に準備運動を済ませてください。</p>' : ''}
+        ${preview && guide.needsPreparation ? '<p class="guide-prep">姿勢や道具を変えたら「準備できた」を押してください。</p>' : ''}
+        ${!pain && !preview && next ? `<div class="guide-next"><span class="mini">次の種目</span>
+          <p>${escape(nextItem.name)}${nextSet ? ` · ${nextSet}` : ''}</p>
+          <span class="subtle">休憩 ${next.rest}秒${item.pose!==nextItem.pose ? ` · ${libraryPoses[nextItem.pose]}へ` : ''}</span>
+        </div>` : ''}
+      </section>
+      ${pain ? '' : diagram(item,item.sides && !guide.firstSide)}
+      ${pain ? '' : `<section class="guide-copy" aria-label="動き方">
+        <h3>動き方</h3>
+        ${description(item,{compact:true})}
+      </section>`}
+    </div>
     <div class="guide-actions" role="group" aria-label="運動中の操作"><div>${fixedControls}</div></div>`;
   initDiagrams(app);
   updateClock();
+  if (moved) window.scrollTo(0,0);
   if (focus) document.querySelector('#guide-stage').focus({preventScroll:true});
+}
+
+function skipDialog() {
+  if (!session) return;
+  session.pause();
+  const resting = session.phase === 'rest';
+  openDialog(`<h2>${resting ? '休憩をスキップ' : '種目をスキップ'}</h2>
+    <p>${escape(session.exercise.name)}${resting ? 'までの休憩中です。' : 'を実施せずに進みます。'}
+      閉じると一時停止したまま戻ります。</p>
+    <div class="actions skip-choices">
+      ${resting ? button('休憩だけ飛ばす','skip-rest','primary') : ''}
+      ${button(resting ? '次の種目を飛ばす' : 'この種目を飛ばす','skip-exercise',resting ? '' : 'primary')}
+      ${button('この種目を今後も除外','exclude-exercise','danger')}
+    </div>
+    <div class="actions end">${button('戻る','close','','','autofocus')}</div>`);
 }
 
 function updateClock() {
@@ -570,20 +617,28 @@ function ratingSelect(value, key, label) {
 
 function renderSummary() {
   const entry = summary.entry;
+  const completed = entry.results.filter(result=>result.status==='done').length;
   app.innerHTML = `<section class="page"><div class="page-head"><h1>${entry.ended ? 'トレーニングを中断しました' : 'トレーニング終了'}</h1></div>
-  <div class="stack"><section class="panel stack"><h2>${escape(entry.name)}</h2>
-    <p class="subtle">運動 ${humanTime(entry.active)} · ${entry.results.filter(result=>result.status==='done').length}種目を完了</p>
+  <div class="stack"><section class="panel activity-overview">
+    <h2>${escape(entry.name)}</h2>
+    <dl class="activity-metrics">
+      <div><dt>運動時間</dt><dd>${humanTime(entry.active)}</dd></div>
+      <div><dt>完了したステップ</dt><dd>${completed}件</dd></div>
+    </dl>
+    <p class="subtle">${summary.persisted ? '履歴に記録しました' : 'ブラウザに履歴を保存できませんでした'}</p>
+  </section>
+  <section class="panel stack feedback"><h2>きつさの記録 <span class="subtle">任意</span></h2>
     ${ratingSelect(entry.rating,'rating','全体のきつさ')}
-    <details ${summary.expanded ? 'open' : ''}><summary>種目ごとのきつさを記録する（任意）</summary>
-      <ul>${entry.results.map((result,index) => `<li>${result.status === 'done'
-        ? ratingSelect(result.rating,'result-'+index,exercises[result.row.id].name)
-        : escape(exercises[result.row.id].name)+' · '+statusLabels[result.status]}</li>`).join('')}</ul></details>
+    ${completed ? `<details ${summary.expanded ? 'open' : ''}><summary>種目ごとのきつさ</summary>
+      <ul>${entry.results.map((result,index) => result.status === 'done'
+        ? `<li>${ratingSelect(result.rating,'result-'+index,exercises[result.row.id].name)}</li>`
+        : '').join('')}</ul></details>` : ''}
   </section>
   ${summary.proposals.length ? `<section class="panel stack"><h2>次回の負荷調整</h2>
     <p class="subtle">選んだ調整は、次に作るメニューに反映されます。</p>
     <fieldset class="chips"><legend>採用する調整</legend>${summary.proposals.map((proposal,index) => checkbox(index,proposal.label,true,'proposal')).join('')}</fieldset>
     <div>${button('選んだ調整を採用する','apply-proposals','primary')}</div></section>` : ''}
-  <div class="actions"><a class="btn primary" href="#history">履歴を見る</a><a class="btn" href="#plan">メニューに戻る</a></div></div></section>`;
+  <div class="actions"><a class="btn primary" href="#plan">メニューに戻る</a><a class="btn" href="#history">履歴を見る</a></div></div></section>`;
 }
 
 function requestGuideExit(destination) {
@@ -594,13 +649,14 @@ function requestGuideExit(destination) {
     'leave-guide',destination,'終了して移動');
 }
 
-function route() {
+function route(event) {
   const page = location.hash.slice(1);
   if (page!=='guide' && session) {
     history.replaceState(null,'','#guide');
     requestGuideExit(page || 'plan');
     return;
   }
+  if (event?.type === 'hashchange' && !notice.hasAttribute('data-keep-on-navigation')) notice.hidden = true;
   document.body.classList.toggle('guide-active',page==='guide' && Boolean(session));
   document.querySelectorAll('.top nav a').forEach(link => {
     if (link.hash === (['library','saved','history','settings'].includes(page) ? location.hash : page && page !== 'plan' ? '' : '#plan')) {
@@ -616,6 +672,12 @@ function route() {
     case 'guide': if (session) renderGuide(true); else go('plan'); break;
     case 'summary': if (summary) renderSummary(); else go('history'); break;
     default: renderPlan(); break;
+  }
+  if (event?.type === 'hashchange' && page !== 'guide') {
+    window.scrollTo(0,0);
+    const heading = app.querySelector('h1');
+    heading?.setAttribute('tabindex','-1');
+    heading?.focus({preventScroll:true});
   }
 }
 
@@ -636,12 +698,14 @@ function startSession() {
       if (guideFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
       guideFullscreen = false;
       session = null;
-      if (entry.results.length) {
-        data.history.push(entry);
-        save();
+      if (!entry.results.length) {
+        summary = null;
+        if (location.hash === '#guide') go('plan');
+        return;
       }
-      summary = {entry,proposals:[],expanded:false};
-      if (location.hash === '#guide') go(entry.results.length ? 'summary' : 'plan');
+      data.history.push(entry);
+      summary = {entry,proposals:[],expanded:false,persisted:save()};
+      if (location.hash === '#guide') go('summary');
     }
   });
   go('guide');
@@ -676,7 +740,14 @@ app.addEventListener('change',async event => {
     options = {types:form.getAll('type'), minutes:Number(form.get('minutes')), poses:form.getAll('pose'), noJump:form.has('noJump')};
     failedOptions = null;
     planSuggestions = [];
-    document.querySelector('#plan-result').innerHTML = planResult();
+    document.querySelector('#pose-summary').textContent = constraintsSummary();
+    const selection = document.querySelector('#plan-selection');
+    if (selection) selection.textContent = selectionSummary();
+    const result = document.querySelector('#plan-result');
+    const showRoutine = result.querySelector('.routine-details')?.open;
+    result.hidden = !plan;
+    result.classList.toggle('panel',Boolean(plan));
+    result.innerHTML = planResult(showRoutine);
   }
   if (input.id === 'import-file' && input.files[0]) {
     const file = input.files[0];
@@ -685,9 +756,6 @@ app.addEventListener('change',async event => {
       pendingImport = validate(JSON.parse(await file.text()));
       confirmDialog('バックアップを復元する',`保存メニュー${pendingImport.saved.length}件、履歴${pendingImport.history.length}件と設定を復元します。このブラウザの現在のデータが置き換わります。`,'restore','','復元する');
     } catch { snackbar('復元できませんでした。workit で保存したJSONファイルを選んでください。'); }
-  } else if (input.name === 'skip-option' && session) {
-    if (input.checked) session.skipOptions.add(input.value);
-    else session.skipOptions.delete(input.value);
   } else if (['gear','blocked'].includes(input.name)) {
     const list = data.settings[input.name];
     data.settings[input.name] = input.checked ? [...new Set([...list,input.value])] : list.filter(key => key!==input.value);
@@ -703,7 +771,7 @@ app.addEventListener('change',async event => {
     }
     summary.expanded = app.querySelector('details')?.open;
     summary.proposals = recommendations(summary.entry);
-    save();
+    summary.persisted = save();
     renderSummary();
     app.querySelector(`select[name="${input.name}"]`)?.focus();
   }
@@ -737,7 +805,8 @@ document.addEventListener('submit',event => {
     plan.name = name;
     if (save()) snackbar('メニューを保存しました。');
     dialog.close();
-    renderPlan();
+    renderPlan({showRoutine:app.querySelector('.routine-details')?.open});
+    focusPlanResult();
     return;
   }
   const rows = generate(options,data.settings);
@@ -794,7 +863,8 @@ document.addEventListener('click',event => {
       const row = alternatives(plan.rows,Number(index),{...plan.options,poses:options.poses},s).find(row => row.id===id);
       if (row) plan.rows = arrangePhasePostures(plan.rows.with(Number(index),row));
       dialog.close();
-      renderPlan();
+      renderPlan({showRoutine:true});
+      (app.querySelector(`[data-action="preview"][data-value="${id}"]`) ?? app.querySelector('.routine-details summary'))?.focus();
       break;
     }
     case 'save-dialog':
@@ -849,21 +919,26 @@ document.addEventListener('click',event => {
         else renderGuide(true);
       }
       break;
-    case 'skip': {
+    case 'skip-dialog': skipDialog(); break;
+    case 'skip-rest':
+      dialog.close();
+      session?.skipRest();
+      break;
+    case 'skip-exercise':
+      dialog.close();
+      session?.advance('skipped');
+      break;
+    case 'exclude-exercise': {
+      dialog.close();
       if (!session) break;
-      const exclude = session.skipOptions.has('exclude');
-      const pain = session.skipOptions.has('pain');
-      if (exclude) {
-        const exerciseId = session.row.id;
-        if (!s.excluded.includes(exerciseId)) s.excluded.push(exerciseId);
-        session.plan.rows = session.plan.rows.filter((row,index) => index <= session.index || row.id !== exerciseId);
-        save();
-      }
-      if (pain) session.pain();
-      else if (!exclude && session.phase === 'rest') session.skipRest();
-      else session.advance(exclude ? 'excluded' : 'skipped');
+      const id = session.row.id;
+      if (!s.excluded.includes(id)) s.excluded.push(id);
+      session.plan.rows = session.plan.rows.filter((row,index)=>index<=session.index || row.id!==id);
+      save();
+      session.advance('excluded');
       break;
     }
+    case 'guide-pain': session?.pain(); break;
     case 'allow':
       s.excluded = s.excluded.filter(id => id!==value);
       save();
@@ -897,8 +972,10 @@ document.addEventListener('click',event => {
         else s.adjustments[proposal.key] = proposal.value;
       });
       summary.proposals = [];
-      if (save()) snackbar('次回の負荷に反映しました。');
+      summary.persisted = save();
+      if (summary.persisted) snackbar('次回の負荷に反映しました。');
       renderSummary();
+      app.querySelector('.feedback select')?.focus();
       break;
     case 'test-voice':
       unlockSound();

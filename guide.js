@@ -8,7 +8,6 @@ export class Guide {
     this.settings = settings;
     this.callbacks = callbacks;
     this.index = 0;
-    this.skipOptions = new Set();
     this.phase = 'preview';
     this.results = [];
     this.lastExercise = null;
@@ -213,7 +212,6 @@ export class Guide {
     this.stopAudio();
     if (!alreadyRecorded) this.record(status);
     this.index++;
-    this.skipOptions.clear();
     if (this.index >= this.plan.rows.length) {
       this.finish(false);
       return;
