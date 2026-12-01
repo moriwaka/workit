@@ -1,4 +1,4 @@
-import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=17';
+import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=18';
 import {sideSwitchSeconds} from './planner.js?v=23';
 
 const pink = '#ed865f';

@@ -134,7 +134,8 @@ evidence['warrior-one'].refs.push('warriorFooting');
 
 const stageSources = {
   'warm-sit-wrist':['sit-wrist','wristNhs'], 'warm-side-clam':['side-clam','clamNhs'],
-  'cool-side-clam':['side-clam','clamNhs'], 'cool-stand-breath':['sit-breathe','breathing'],
+  'cool-side-clam':['side-clam','clamNhs'], 'cool-child':['child-pose','childMayo'],
+  'cool-stand-breath':['sit-breathe','breathing'],
   'warm-elbow':['elbow-range','elbows'],
   'warm-heel':['march','nhsWarm'], 'warm-shoulder':['march','nhsWarm'], 'warm-knee':['squat','nhsWarm'],
   'warm-sit-hip':['sit-hips','aceButterfly'], 'warm-pelvic':['pelvic','floor'],

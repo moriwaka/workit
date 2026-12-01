@@ -1,5 +1,5 @@
-import {catalog, exercises, poses, gear, zones, purposes, isMainType} from './catalog.js?v=17';
-import {curatedSource} from './evidence.js?v=17';
+import {catalog, exercises, poses, gear, zones, purposes, isMainType} from './catalog.js?v=18';
+import {curatedSource} from './evidence.js?v=18';
 
 export const defaultSettings = {
   gear: ['wall'], blocked: [], excluded: [], level: 0, voice: true, volume: 75, known: [], adjustments: {}
@@ -8,7 +8,7 @@ export const defaultSettings = {
 export const repSeconds = 4;
 export const sideSwitchSeconds = 3;
 const maxPlanRows = 64;
-const minimumCooldownSeconds = 120;
+const cooldownTargets = {10:60,15:90,20:120,30:180,40:240};
 const mainTypeBits = {strength:1,stretch:2,cardio:4};
 const comparisonBeamSize = 100;
 export const ratingLabels = {easy:'余裕あり', okay:'ちょうどよい', hard:'きつい'};
@@ -99,7 +99,7 @@ const phaseExercises = {
   stand:{warm:['march','warm-heel','warm-knee','warm-shoulder','warm-elbow'],cool:['slow-march','cool-calf','cool-side','cool-stand-breath']},
   sit:{warm:['sit-ankles','warm-sit-hip','warm-sit-wrist'],cool:['cool-sit-ankles','cool-sit-ham','cool-sit-hip','sit-breathe']},
   back:{warm:['heel-slide','warm-pelvic'],cool:['cool-slide','cool-back-ham','back-breathe']},
-  all4:{warm:['rock-warm'],cool:['rock-cool']},
+  all4:{warm:['rock-warm'],cool:['rock-cool','cool-child']},
   side:{warm:['warm-side-clam'],cool:['cool-side-clam']}
 };
 
@@ -121,15 +121,23 @@ function phasePlan(pool, targetPose, phase, minutes, firstMove) {
     ids.splice(ids.indexOf('warm-knee'),1);
     ids.push('warm-knee');
   }
-  if (phase==='cool' && minutes===20) {
-    // Reserve recovery time before choosing how many main exercises fit.
-    for (const group of otherGroups) {
-      if (estimate(phaseRows(ids,phase,minutes))>=minimumCooldownSeconds) break;
-      ids.push(...group.filter(id=>id!=='cool-stand-breath' || !group.includes('slow-march')));
+  const rows = phaseRows(ids,phase,minutes);
+  if (phase==='warm') return rows;
+
+  // Reserve recovery time before choosing how many main exercises fit.
+  const target = cooldownTargets[minutes] ?? 0;
+  for (const group of otherGroups) {
+    if (estimate(rows)>=target) break;
+    for (const row of phaseRows(group,phase,minutes)) {
+      const item = exercises[row.id];
+      const isBreathing = breathingMotions.has(item.motion);
+      if (isBreathing ? rows.some(other=>breathingMotions.has(exercises[other.id].motion))
+          || (row.id==='cool-stand-breath' && group.includes('slow-march'))
+        : estimate(rows)>=target) continue;
+      rows.push(row);
     }
-    ids.sort((a,b)=>cooldownOrder(exercises[a])-cooldownOrder(exercises[b]));
   }
-  return phaseRows(ids,phase,minutes);
+  return rows.sort((a,b)=>cooldownOrder(exercises[a.id])-cooldownOrder(exercises[b.id]));
 }
 
 function phaseRows(ids,phase,minutes) {
@@ -158,9 +166,11 @@ function cooldownOrder(item) {
 function mixPhase(rows,pool,phase,minutes,spareSeconds,spareRows) {
   const pose = exercises[rows[0].id].pose;
   const duration = estimate(rows);
-  const minimum = phase==='cool' && minutes===20 ? Math.min(duration,minimumCooldownSeconds) : 0;
+  const minimum = phase==='cool' ? Math.min(duration,cooldownTargets[minutes] ?? 0) : 0;
   for (const item of pool) {
     if (item.pose===pose || rows.some(row=>row.id===item.id)) continue;
+    if (phase==='cool' && breathingMotions.has(item.motion)
+        && rows.some(row=>breathingMotions.has(exercises[row.id].motion))) continue;
     const [extra] = phaseRows([item.id],phase,minutes);
     extra.rest = 10;
     const index = rows.findLastIndex((row,i)=>i>0 && (phase==='warm' || (item.held && exercises[row.id].held))

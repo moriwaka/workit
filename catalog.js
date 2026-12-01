@@ -393,6 +393,8 @@ phaseVariant('warm-side-clam','side-clam','横向きで膝を小さく開く','w
   ['横向きで膝を軽く曲げ、足を重ねる。','上の膝を小さく開き、ゆっくり戻す。反対側も同様に。']);
 phaseVariant('cool-side-clam','side-clam','横向きで膝の動きをゆっくりにする','cool',
   ['横向きで膝を曲げ、足を重ねる。','膝を小さく開いて戻す。少しずつペースを落とし、反対側も同様に。']);
+phaseVariant('cool-child','child-pose','四つん這いから背中を軽く伸ばす','cool',
+  ['手と膝を床につき、お尻をかかとの方向へ無理のない範囲で引く。','腕を前に置き、背中が軽く伸びる位置でゆっくり呼吸する。'],{level:0});
 phaseVariant('cool-stand-breath','sit-breathe','立って呼吸を整える','cool',
   ['両足で安定して立ち、腕を体の横に下ろす。','肩の力を抜き、ゆっくり息を吐く。'],{pose:'stand',motion:'standingStill'});
 phaseVariant('warm-elbow','elbow-range','立って肘を軽く動かす','warm',

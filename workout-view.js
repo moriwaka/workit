@@ -1,6 +1,6 @@
-import {catalog, exercises, gear, phases, poses, zones} from './catalog.js?v=17';
-import {curatedSource, evidence} from './evidence.js?v=17';
-import {allowed, effort, sideSwitchSeconds} from './planner.js?v=24';
+import {catalog, exercises, gear, phases, poses, zones} from './catalog.js?v=18';
+import {curatedSource, evidence} from './evidence.js?v=18';
+import {allowed, effort, sideSwitchSeconds} from './planner.js?v=25';
 import {hiitExercises, hiitGroups, hiitPoses, hiitSubgroups} from './hiit-library.js?v=3';
 
 export function latestExerciseResults(history) {

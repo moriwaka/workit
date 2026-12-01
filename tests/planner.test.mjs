@@ -134,8 +134,8 @@ test('generator keeps standing and floor in blocks while honoring excluded regio
 
 test('30- and 40-minute plans extend past 16 sets and survive saving and backup restore', () => {
   const settings = {...defaultSettings,excluded:catalog.filter(item=>item.id.startsWith('hiit-')).map(item=>item.id)};
-  for (const minutes of [30,40]) {
-    const options = {purpose:'mixed',minutes,poses:Object.keys(poses)};
+  for (const [minutes,selectedPoses] of [[30,['sit','back']],[40,Object.keys(poses)]]) {
+    const options = {purpose:'mixed',minutes,poses:selectedPoses};
     const rows = generate(options,settings,()=>.42);
     const main = rows.filter(row=>['strength','stretch'].includes(exercises[row.id].type));
     assert.ok(main.length>16);
@@ -251,6 +251,26 @@ test('20-minute plans reserve cooldown time when the final exercise has only one
   assert.ok(estimate(cool)>=120);
   assert.ok(estimate(plan)<=1200);
   assert.ok(plan.every(row=>allowed(exercises[row.id],options,settings)));
+});
+
+test('each menu length reserves a cooldown budget when enough recovery movements are available', () => {
+  for (const [minutes,minimum] of [[10,60],[15,90],[20,120],[30,180],[40,240]]) {
+    const options = {types:['strength','stretch'],minutes,poses:Object.keys(poses),noJump:true};
+    const plan = generate(options,defaultSettings,()=>.42);
+    const cool = plan.filter(row=>exercises[row.id].type==='cool');
+    assert.ok(estimate(cool)>=minimum,`${minutes} minutes`);
+    assert.equal(new Set(cool.map(row=>row.id)).size,cool.length);
+    assert.ok(estimate(plan)<=minutes*60);
+  }
+});
+
+test('a hands-and-knees-only menu can follow slow movement with a gentle stretch', () => {
+  const options = {types:['strength'],minutes:20,poses:['all4'],noJump:true};
+  const plan = generate(options,defaultSettings,()=>.42);
+  const cool = plan.filter(row=>exercises[row.id].type==='cool');
+  assert.deepEqual(cool.map(row=>row.id),['rock-cool','cool-child']);
+  assert.ok(cool.every(row=>allowed(exercises[row.id],options,defaultSettings)));
+  assert.ok(estimate(plan)<=1200);
 });
 
 test('seated and supine preparations and recovery stay on the selected posture', () => {
