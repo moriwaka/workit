@@ -238,6 +238,21 @@ test('warm-up progresses from light movement and cooldown slows down before stre
   assert.throws(()=>validate(backup([old[0],old[2],old[1],old[2]])));
 });
 
+test('20-minute plans reserve cooldown time when the final exercise has only one matching recovery movement', () => {
+  const seatedRecovery = ['cool-sit-ankles','cool-sit-ham','sit-breathe'];
+  const settings = {...defaultSettings,excluded:Object.keys(curatedSource).filter(id=>
+    exercises[id].pose!=='all4' && !seatedRecovery.includes(id))};
+  const options = {types:['strength'],minutes:20,poses:['all4','sit']};
+  const plan = generate(options,settings,()=>0);
+  assert.ok(plan);
+  const cool = plan.filter(row=>exercises[row.id].type==='cool');
+  assert.equal(cool[0].id,'rock-cool');
+  assert.equal(cool.at(-1).id,'sit-breathe');
+  assert.ok(estimate(cool)>=120);
+  assert.ok(estimate(plan)<=1200);
+  assert.ok(plan.every(row=>allowed(exercises[row.id],options,settings)));
+});
+
 test('seated and supine preparations and recovery stay on the selected posture', () => {
   for (const pose of ['sit','back']) {
     const plan = generate({...defaultOptions,poses:[pose]},defaultSettings,()=>.42);

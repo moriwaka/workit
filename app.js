@@ -1,9 +1,9 @@
 import {poses, gear, zones, phases, levels, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=17';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, menuMinutes, setLabels, sideSwitchSeconds, selectedTrainingTypes} from './planner.js?v=23';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, menuMinutes, setLabels, sideSwitchSeconds, selectedTrainingTypes} from './planner.js?v=24';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=24';
-import {Guide} from './guide.js?v=27';
+import {Guide} from './guide.js?v=28';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=17';
-import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=12';
+import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=13';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
 
 const app = document.querySelector('#app');

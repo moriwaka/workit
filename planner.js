@@ -8,6 +8,7 @@ export const defaultSettings = {
 export const repSeconds = 4;
 export const sideSwitchSeconds = 3;
 const maxPlanRows = 64;
+const minimumCooldownSeconds = 120;
 const mainTypeBits = {strength:1,stretch:2,cardio:4};
 const comparisonBeamSize = 100;
 export const ratingLabels = {easy:'余裕あり', okay:'ちょうどよい', hard:'きつい'};
@@ -106,8 +107,9 @@ function phasePlan(pool, targetPose, phase, minutes, firstMove) {
   const candidatePoses = [targetPose,...Object.keys(poses).filter(pose=>pose!==targetPose
     && !floorChange(targetPose,pose)),...Object.keys(poses).filter(pose=>floorChange(targetPose,pose))];
   const available = new Set(pool.map(item=>item.id));
-  const ids = candidatePoses.map(pose=>phaseExercises[pose]?.[phase].filter(id=>available.has(id)) ?? [])
-    .find(items=>items.length);
+  const groups = candidatePoses.map(pose=>phaseExercises[pose]?.[phase].filter(id=>available.has(id)) ?? [])
+    .filter(items=>items.length);
+  const [ids,...otherGroups] = groups;
   if (!ids) return [];
   if (ids.includes('march') && ids.includes('warm-elbow')) ids.splice(ids.indexOf('warm-elbow'),1);
   if (ids.includes('slow-march') && ids.includes('cool-stand-breath')) ids.splice(ids.indexOf('cool-stand-breath'),1);
@@ -118,6 +120,14 @@ function phasePlan(pool, targetPose, phase, minutes, firstMove) {
   } else if (phase === 'warm' && firstMove?.load.includes('quad') && ids.includes('warm-knee')) {
     ids.splice(ids.indexOf('warm-knee'),1);
     ids.push('warm-knee');
+  }
+  if (phase==='cool' && minutes===20) {
+    // Reserve recovery time before choosing how many main exercises fit.
+    for (const group of otherGroups) {
+      if (estimate(phaseRows(ids,phase,minutes))>=minimumCooldownSeconds) break;
+      ids.push(...group.filter(id=>id!=='cool-stand-breath' || !group.includes('slow-march')));
+    }
+    ids.sort((a,b)=>cooldownOrder(exercises[a])-cooldownOrder(exercises[b]));
   }
   return phaseRows(ids,phase,minutes);
 }
@@ -147,12 +157,15 @@ function cooldownOrder(item) {
 
 function mixPhase(rows,pool,phase,minutes,spareSeconds,spareRows) {
   const pose = exercises[rows[0].id].pose;
+  const duration = estimate(rows);
+  const minimum = phase==='cool' && minutes===20 ? Math.min(duration,minimumCooldownSeconds) : 0;
   for (const item of pool) {
-    if (item.pose===pose) continue;
+    if (item.pose===pose || rows.some(row=>row.id===item.id)) continue;
     const [extra] = phaseRows([item.id],phase,minutes);
     extra.rest = 10;
     const index = rows.findLastIndex((row,i)=>i>0 && (phase==='warm' || (item.held && exercises[row.id].held))
-      && scheduledEffort(extra)-scheduledEffort(row)<=spareSeconds);
+      && scheduledEffort(extra)-scheduledEffort(row)<=spareSeconds
+      && duration+scheduledEffort(extra)-scheduledEffort(row)>=minimum);
     if (index>=0) return rows.with(index,extra);
     if (spareRows && scheduledEffort(extra)+extra.rest<=spareSeconds) {
       const next = phase==='cool' ? rows.findIndex(row=>cooldownOrder(exercises[row.id])>cooldownOrder(item)) : -1;
