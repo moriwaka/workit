@@ -4,7 +4,7 @@ import {exercises, frames, levels, zones} from '../catalog.js?v=17';
 import {curatedSource, evidence, references} from '../evidence.js?v=17';
 import {allowed, alternatives, defaultSettings, estimate, generate, validate} from '../planner.js?v=23';
 import {hiitExercises, hiitSubgroups} from '../hiit-library.js?v=3';
-import {filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from '../workout-view.js?v=12';
+import {filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from '../workout-view.js?v=16';
 
 test('previous exercise record uses the last set in the newest matching session', () => {
   const older = {row:{id:'squat',reps:8},status:'done',rating:'easy'};
@@ -214,4 +214,44 @@ test('HIIT categories, subtitles, English aliases, and restrictions compose', ()
   assert.equal(search({classification:'abs',query:'bird dogs'})[0].id,'bird');
   assert.ok(search({classification:'cardio',availableOnly:true}).some(item=>item.id==='hiit-standing-jacks-low-impact'));
   assert.deepEqual(search({query:'トライセプス 椅子'}).map(item=>item.id),['hiit-tricep-dips-on-couch']);
+});
+
+test('recentTrainingContext suggests recovery after heavy regional sessions or pain events', () => {
+  const now = new Date('2026-12-24T09:00:00Z');
+  const recentLower = [{
+    date: '2026-12-23T21:00:00Z',
+    results: [
+      {row:{id:'squat'}, status:'done'},
+      {row:{id:'calf'}, status:'done'},
+      {row:{id:'hiit-air-squats'}, status:'done'},
+      {row:{id:'hiit-reverse-lunges'}, status:'done'}
+    ]
+  }];
+  const lowerCtx = recentTrainingContext(recentLower, now);
+  assert.equal(lowerCtx.dominantRegion, 'lower');
+  assert.deepEqual(lowerCtx.suggestedGoals, ['upper', 'recovery']);
+  assert.equal(lowerCtx.recentIds.length, 4);
+  assert.ok(lowerCtx.message.includes('下半身'));
+
+  const withPain = [{
+    date: '2026-12-24T06:00:00Z',
+    results: [{row:{id:'wall-push'}, status:'pain'}]
+  }];
+  const painCtx = recentTrainingContext(withPain, now);
+  assert.equal(painCtx.hadPain, true);
+  assert.deepEqual(painCtx.suggestedGoals, ['recovery']);
+
+  // Sessions older than 36 hours are ignored
+  const old = [{
+    date: '2026-12-22T12:00:00Z',
+    results: [
+      {row:{id:'squat'}, status:'done'},
+      {row:{id:'calf'}, status:'done'},
+      {row:{id:'hiit-air-squats'}, status:'done'},
+      {row:{id:'hiit-reverse-lunges'}, status:'done'}
+    ]
+  }];
+  const oldCtx = recentTrainingContext(old, now);
+  assert.deepEqual(oldCtx.recentIds, []);
+  assert.equal(oldCtx.message, '');
 });

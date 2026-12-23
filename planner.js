@@ -1,4 +1,4 @@
-import {catalog, exercises, poses, gear, zones, purposes, goals, regions, regionZones, isMainType} from './catalog.js?v=19';
+import {catalog, exercises, poses, gear, zones, purposes, goals, regions, regionZones, isMainType} from './catalog.js?v=20';
 import {curatedSource} from './evidence.js?v=18';
 
 export const defaultSettings = {
@@ -65,6 +65,28 @@ export function selectedGoal(options) {
   return options?.goal && Object.hasOwn(goals, options.goal) ? options.goal : null;
 }
 
+const upright = new Set(['stand','standFloor','standKneel','chair']);
+const armSupportPoses = new Set(['plank','standFloor','all4','chair']);
+
+const protectiveZoneMap = new Map(catalog.map(item => {
+  const set = new Set(item.load);
+  if (armSupportPoses.has(item.pose)
+      || (item.pose === 'side' && (item.subgroup === 'planks' || item.name.includes('サイドプランク')))) {
+    set.add('shoulder');
+    set.add('forearm');
+  }
+  if (item.pose === 'prone') set.add('core');
+  if (item.jumps) {
+    set.add('calf');
+    if (upright.has(item.pose)) set.add('quad');
+  }
+  return [item.id, [...set]];
+}));
+
+export function protectiveZones(exercise) {
+  return protectiveZoneMap.get(exercise.id) ?? exercise.load;
+}
+
 export function allowed(exercise, options, settings) {
   const s = effectiveSettings(options, settings);
   return Object.hasOwn(curatedSource,exercise.id)
@@ -72,7 +94,7 @@ export function allowed(exercise, options, settings) {
     && (!exercise.jumps || !options.noJump)
     && exercise.level <= s.level
     && exercise.gear.every(item => s.gear.includes(item))
-    && !exercise.load.some(zone => s.blocked.includes(zone))
+    && !protectiveZones(exercise).some(zone => s.blocked.includes(zone))
     && !s.excluded.includes(exercise.id);
 }
 
@@ -102,9 +124,16 @@ export function dose(exercise, settings, options = {}) {
       return {id:exercise.id, seconds: base * (exercise.sides ? 2 : 1), rest: clampRest(restBaseByLevel.cardio[s.level])};
     }
     case 'strength': {
-      const rest = clampRest(restBaseByLevel.strength[s.level]);
+      // High-difficulty strength moves need slightly longer recovery outside circuit goals to preserve form.
+      const baseRest = exercise.level >= 2 && goal !== 'burn'
+        ? Math.max(25, restBaseByLevel.strength[s.level])
+        : restBaseByLevel.strength[s.level];
+      const rest = clampRest(baseRest);
       if (exercise.timed) return {id:exercise.id, seconds: 2 * Math.max(5, 10 + s.level * 2 + adjustment), rest};
-      return {id:exercise.id, reps: Math.max(2, 4 + s.level * 2 + adjustment) * (exercise.sides ? 2 : 1), rest};
+      const levelGap = Math.max(0, s.level - exercise.level);
+      const gapBonus = exercise.sides ? Math.min(1, levelGap) : Math.min(2, levelGap);
+      const perSide = Math.max(2, Math.min(exercise.sides ? 30 : 60, 4 + s.level * 2 + adjustment + gapBonus));
+      return {id:exercise.id, reps: perSide * (exercise.sides ? 2 : 1), rest};
     }
   }
 }
@@ -136,7 +165,6 @@ export function setLabels(rows) {
   });
 }
 
-const upright = new Set(['stand','standFloor','standKneel','chair']);
 const floorChange = (first,second)=>Number(upright.has(first)!==upright.has(second));
 const phaseOf = item => isMainType(item.type) ? 'main' : item.type;
 
@@ -297,6 +325,12 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
   const goalKey = selectedGoal(options);
   const goalSpec = goalKey ? goals[goalKey] : null;
   const focusSet = goalSpec?.focusRegions ? new Set(goalSpec.focusRegions) : null;
+  const recentSet = options?.recentIds?.length ? new Set(options.recentIds) : null;
+  const hasActiveAndStretch = main.some(item => item.type === 'stretch')
+    && main.some(item => item.type === 'strength' || item.type === 'cardio');
+  const hasFloorStretch = hasActiveAndStretch
+    && main.some(item => item.type === 'stretch' && !upright.has(item.pose))
+    && main.some(item => (item.type === 'strength' || item.type === 'cardio') && !upright.has(item.pose));
   const stretchLevels = main.filter(item => item.type === 'stretch').map(item => item.level);
   const stretchMaxLevel = stretchLevels.length ? Math.max(...stretchLevels) : settings.level;
   const mainById = new Map(main.map(item => [item.id, item]));
@@ -307,12 +341,16 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
     if (partnerId && mainById.has(partnerId)) {
       if (!rightSidePartner.has(item.id)) continue;
       const partner = mainById.get(partnerId);
-      const rows = [dose(item, settings, options), dose(partner, settings, options)];
+      const firstRow = dose(item, settings, options);
+      const secondRow = dose(partner, settings, options);
+      // Keep the transition between opposite sides brief so paired unilateral sets stay cohesive.
+      const rows = [firstRow, {...secondRow, rest: Math.min(secondRow.rest, 10)}];
       const regInfo = exerciseRegionInfo.get(item.id) ?? {list:[], mask:0};
       const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
       const focusFit = focusFitScore(regInfo.list, focusSet);
       const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
-      const goalBonus = goalBonusScore(item, goalKey, regInfo.list);
+      const freshness = recentSet && (recentSet.has(item.id) || recentSet.has(partner.id)) ? -0.75 : 0;
+      const goalBonus = goalBonusScore(item, goalKey, regInfo.list) + freshness;
       const time = rows.reduce((sum, row) => sum + scheduledEffort(row) + row.rest, 0);
       units.push({
         id: item.id,
@@ -348,7 +386,12 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
     const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
     const focusFit = focusFitScore(regInfo.list, focusSet);
     const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
-    const goalBonus = goalBonusScore(item, goalKey, regInfo.list);
+    // Avoid static stretches between standing and floor strength blocks when floor stretches are available.
+    const stretchPlacement = hasFloorStretch && item.type === 'stretch'
+      ? (upright.has(item.pose) ? -0.7 : 0.45)
+      : 0;
+    const freshness = recentSet?.has(item.id) ? -0.75 : 0;
+    const goalBonus = goalBonusScore(item, goalKey, regInfo.list) + stretchPlacement + freshness;
     units.push({
       id: item.id,
       items: [item],
@@ -868,8 +911,10 @@ export function alternatives(rows, index, options, settings) {
   const selected = selectedTrainingTypes(options);
   const goalKey = selectedGoal(options);
   const focusSet = goalKey && goals[goalKey].focusRegions ? new Set(goals[goalKey].focusRegions) : null;
+  const currentPartner = sidePartner(current.id);
   const candidates = catalog.filter(item => item.id !== current.id && allowed(item, options, s)
-    && (item.type === current.type || (selected.includes(item.type) && selected.includes(current.type))))
+    && (item.type === current.type || (selected.includes(item.type) && selected.includes(current.type)))
+    && (currentPartner || !sidePartner(item.id)))
     .filter(item => !['warm','cool'].includes(current.type)
       || (Boolean(current.held)===Boolean(item.held) && !rows.some(row=>row.id===item.id)));
   const rank = item => Number(item.pose === current.pose) * 4

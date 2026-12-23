@@ -1,6 +1,6 @@
-import {catalog, exercises, gear, phases, poses, zones} from './catalog.js?v=19';
+import {catalog, exercises, gear, isMainType, phases, poses, zones} from './catalog.js?v=20';
 import {curatedSource, evidence} from './evidence.js?v=18';
-import {allowed, effort, sideSwitchSeconds} from './planner.js?v=26';
+import {allowed, effort, exerciseRegions, sideSwitchSeconds} from './planner.js?v=27';
 import {hiitExercises, hiitGroups, hiitPoses, hiitSubgroups} from './hiit-library.js?v=3';
 
 export function latestExerciseResults(history) {
@@ -33,6 +33,57 @@ export function weeklyActivity(history, now = new Date()) {
     seconds += entry.active;
   }
   return {days:days.size,seconds};
+}
+
+export function recentTrainingContext(history, now = new Date()) {
+  const nowMs = now.getTime();
+  const windowMs = 36 * 60 * 60 * 1000;
+  const recentIds = new Set();
+  const regionCounts = {upper:0, core:0, lower:0};
+  let hadPain = false;
+  let mainDone = 0;
+
+  for (const entry of history) {
+    const elapsed = nowMs - Date.parse(entry.date);
+    if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > windowMs) continue;
+    for (const res of entry.results ?? []) {
+      const item = exercises[res.row?.id];
+      if (!item) continue;
+      if (res.status === 'pain') hadPain = true;
+      if (!isMainType(item.type)) continue;
+      if (res.status === 'done' || res.status === 'pain') {
+        recentIds.add(item.id);
+        if (res.status === 'done') {
+          mainDone++;
+          for (const r of exerciseRegions(item)) regionCounts[r]++;
+        }
+      }
+    }
+  }
+
+  const totalRegion = regionCounts.upper + regionCounts.core + regionCounts.lower;
+  let dominantRegion = null;
+  let suggestedGoals = [];
+  let message = '';
+
+  if (hadPain) {
+    suggestedGoals = ['recovery'];
+    message = '直近のトレーニングで痛みによる停止がありました。無理をせず「ほぐし・回復」や、負担を避ける部位の設定をご検討ください。';
+  } else if (mainDone >= 4 && totalRegion > 0) {
+    const lowerShare = regionCounts.lower / totalRegion;
+    const upperCoreShare = (regionCounts.upper + regionCounts.core) / totalRegion;
+    if (lowerShare >= 0.55) {
+      dominantRegion = 'lower';
+      suggestedGoals = ['upper', 'recovery'];
+      message = '直近のトレーニングは下半身中心でした。筋肉の回復を促すため、今日は「上半身・体幹」や「ほぐし・回復」もおすすめです。';
+    } else if (upperCoreShare >= 0.72) {
+      dominantRegion = 'upper';
+      suggestedGoals = ['lower', 'recovery'];
+      message = '直近のトレーニングは上半身・体幹中心でした。筋肉の回復を促すため、今日は「下半身強化」や「ほぐし・回復」もおすすめです。';
+    }
+  }
+
+  return {recentIds: [...recentIds], hadPain, dominantRegion, suggestedGoals, message};
 }
 
 export const exerciseTypes = {warm:'準備運動',strength:'筋力',stretch:'柔軟性',cool:'整理運動',cardio:'有酸素'};

@@ -1,5 +1,5 @@
-import {exercises, phases, isMainType} from './catalog.js?v=18';
-import {effort, repSeconds, setLabels, sideSwitchSeconds} from './planner.js?v=25';
+import {exercises, phases, isMainType} from './catalog.js?v=20';
+import {effort, repSeconds, setLabels, sideSwitchSeconds} from './planner.js?v=27';
 import {announce, silence} from './media.js?v=25';
 
 export class Guide {

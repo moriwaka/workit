@@ -1,9 +1,9 @@
-import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=19';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=26';
+import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=20';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=27';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=25';
-import {Guide} from './guide.js?v=29';
+import {Guide} from './guide.js?v=30';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
-import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=15';
+import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=16';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
 
 const app = document.querySelector('#app');
@@ -163,7 +163,11 @@ function poseSummary() {
 }
 
 function constraintsSummary() {
-  return [poseSummary(),options.noJump ? 'ジャンプなし' : 'ジャンプ可'].join(' · ');
+  const parts = [poseSummary(), options.noJump ? 'ジャンプなし' : 'ジャンプ可'];
+  if (data.settings.blocked.length) {
+    parts.push(`保護：${data.settings.blocked.length <= 2 ? data.settings.blocked.map(key => zones[key]).join('・') : `${data.settings.blocked.length}部位`}`);
+  }
+  return parts.join(' · ');
 }
 
 function renderPlan({showRoutine = false} = {}) {
@@ -171,7 +175,16 @@ function renderPlan({showRoutine = false} = {}) {
   gearFixes = [];
   const activeGoal = selectedGoal(options) ?? 'custom';
   const showCustomTypes = activeGoal === 'custom';
+  const recoveryContext = recentTrainingContext(data.history);
+  const recoveryBanner = recoveryContext.message
+    ? `<aside class="recovery-tip${recoveryContext.hadPain ? ' is-caution' : ''}" aria-label="回復の目安">
+        <p>${escape(recoveryContext.message)}</p>
+        ${recoveryContext.suggestedGoals.length ? `<div class="actions">${recoveryContext.suggestedGoals.map(goalKey =>
+          button(`「${goals[goalKey].label}」を選ぶ`, 'pick-goal', 'small', goalKey)).join('')}</div>` : ''}
+      </aside>`
+    : '';
   const form = `<form id="plan-form" class="stack">
+    ${recoveryBanner}
     <fieldset><legend>目的</legend><div class="chips goal-choices">${choices(goalChoices,[activeGoal],'goal','radio')}</div>
       <p class="subtle field-hint" id="goal-summary">${escape(goals[activeGoal].summary)}</p></fieldset>
     <fieldset id="custom-types-field"${showCustomTypes ? '' : ' hidden'}><legend>運動の種類</legend><div class="chips">${choices(trainingTypes,selectedTrainingTypes(options),'type')}</div></fieldset>
@@ -181,13 +194,14 @@ function renderPlan({showRoutine = false} = {}) {
       <p class="subtle field-hint">選んだ道具を使う種目を優先して組み込みます（未選択なら自重のみ）</p></fieldset>
     <fieldset><legend>使える時間</legend><div class="chips time-choices">${menuMinutes.map(n => checkbox(n,`${n}分`,options.minutes===n,'minutes','radio')).join('')}</div></fieldset>
     <details class="plan-constraints">
-      <summary>姿勢・その他の条件 <span class="subtle" id="pose-summary">${escape(constraintsSummary())}</span></summary>
+      <summary>姿勢・保護部位・その他 <span class="subtle" id="pose-summary">${escape(constraintsSummary())}</span></summary>
       <div class="stack">
         <fieldset><legend>今日できる姿勢</legend><div class="chips">${choices(selectablePoses,options.poses,'pose')}</div></fieldset>
         <div class="chips">${checkbox('yes','ジャンプなし',options.noJump,'noJump')}</div>
+        <fieldset><legend>負荷を避ける部位（関節・腰などの保護）</legend><div class="chips">${choices(zones,data.settings.blocked,'plan-blocked')}</div>
+          <p class="subtle field-hint">手首・肩で支える姿勢や着地衝撃、腰の反りも含めて安全に除外します。</p></fieldset>
         <div class="subtle plan-settings">
-          ${data.settings.blocked.length ? `<p>負荷を避ける部位 ${data.settings.blocked.map(key=>zones[key]).join('、')}</p>` : '<p>負荷を避ける部位は設定されていません。</p>'}
-          <a href="#settings">避ける部位・音声・除外種目を変更</a>
+          <a href="#settings">音声・除外種目・バックアップを変更</a>
         </div>
       </div>
     </details>
@@ -288,6 +302,7 @@ function planMarkup(showRoutine) {
       <div class="plan-tags" aria-label="メニューの特徴">
         <span class="badge">負荷：${levels[planInfo.level]}</span>
         <span class="badge">${planInfo.usedGear.length ? `道具：${escape(usedGearText)}` : '自重のみ'}</span>
+        ${data.settings.blocked.length ? `<span class="badge protect-badge">保護：${escape(data.settings.blocked.map(key => zones[key]).join('・'))}</span>` : ''}
         ${Object.entries(planInfo.types).filter(([,count])=>count>0).map(([type,count])=>`<span class="badge subtle-badge">${trainingTypes[type]} ${count}</span>`).join('')}
       </div>
       <p class="plan-time"><span>約</span> ${humanTime(time)}</p>
@@ -648,7 +663,19 @@ function updateClock() {
 function recommendations(entry) {
   const adjustments = [];
   const s = data.settings;
-  const pain = entry.results.some(result => result.status === 'pain');
+  const painIds = new Set();
+  for (const result of entry.results) {
+    if (result.status !== 'pain') continue;
+    painIds.add(result.row.id);
+    const partner = sidePartner(result.row.id);
+    if (partner) painIds.add(partner);
+  }
+  const pain = painIds.size > 0;
+  for (const id of painIds) {
+    if (!s.excluded.includes(id)) {
+      adjustments.push({kind:'exclude', key:id, label:`${exercises[id].name}を今後のメニューから除外する（痛みで停止）`});
+    }
+  }
   if (entry.rating === 'hard' && s.level > 0) {
     adjustments.push({key:'level',value:s.level-1,label:`全体の強度を「${levels[s.level-1]}」へ`});
   }
@@ -663,7 +690,7 @@ function recommendations(entry) {
     if (result.rating === 'hard') ratings.set(item.id,'hard');
     else if (result.rating === 'easy' && !ratings.has(item.id)) ratings.set(item.id,'easy');
   }
-  for (const result of entry.results.filter(result => result.status === 'pain')) ratings.delete(result.row.id);
+  for (const id of painIds) ratings.delete(id);
   for (const [key,rating] of ratings) {
     if (rating === 'easy' && (pain || entry.ended || entry.rating === 'hard')) continue;
     const old = s.adjustments[key] || 0;
@@ -689,6 +716,7 @@ function ratingSelect(value, key, label) {
 function renderSummary() {
   const entry = summary.entry;
   const completed = entry.results.filter(result=>result.status==='done').length;
+  const hadPain = entry.results.some(result=>result.status==='pain');
   app.innerHTML = `<section class="page"><div class="page-head"><h1>${entry.ended ? 'トレーニングを中断しました' : 'トレーニング終了'}</h1></div>
   <div class="stack"><section class="panel activity-overview">
     <h2>${escape(entry.name)}</h2>
@@ -698,6 +726,7 @@ function renderSummary() {
     </dl>
     <p class="subtle">${summary.persisted ? '履歴に記録しました' : 'ブラウザに履歴を保存できませんでした'}</p>
   </section>
+  ${hadPain ? '<p class="alert">痛みで停止した種目があります。強い痛み・腫れ・しびれが続く場合は運動を控え、医療機関や理学療法士にご相談ください。</p>' : ''}
   <section class="panel stack feedback"><h2>きつさの記録 <span class="subtle">任意</span></h2>
     ${ratingSelect(entry.rating,'rating','全体のきつさ')}
     ${completed ? `<details ${summary.expanded ? 'open' : ''}><summary>種目ごとのきつさ</summary>
@@ -775,7 +804,7 @@ function startSession() {
         return;
       }
       data.history.push(entry);
-      summary = {entry,proposals:[],expanded:false,persisted:save()};
+      summary = {entry,proposals:recommendations(entry),expanded:false,persisted:save()};
       if (location.hash === '#guide') go('summary');
     }
   });
@@ -816,6 +845,9 @@ app.addEventListener('change',async event => {
       save();
     } else if (input.name === 'plan-gear') {
       data.settings.gear = form.getAll('plan-gear');
+      save();
+    } else if (input.name === 'plan-blocked') {
+      data.settings.blocked = form.getAll('plan-blocked');
       save();
     }
     const customField = document.querySelector('#custom-types-field');
@@ -885,6 +917,11 @@ function setGeneratedPlan(next,rows,{showRoutine = false} = {}) {
   focusPlanResult();
 }
 
+function generateFromOptions(opts) {
+  const {recentIds} = recentTrainingContext(data.history);
+  return generate(recentIds.length ? {...opts, recentIds} : opts, data.settings);
+}
+
 document.addEventListener('submit',event => {
   if (event.target.id==='library-filters') {
     event.preventDefault();
@@ -904,7 +941,7 @@ document.addEventListener('submit',event => {
     focusPlanResult();
     return;
   }
-  const rows = generate(options,data.settings);
+  const rows = generateFromOptions(options);
   setGeneratedPlan(options,rows);
 });
 
@@ -927,9 +964,17 @@ document.addEventListener('click',event => {
       break;
     case 'fullscreen': toggleFullscreen(); break;
     case 'close': dialog.close(); break;
+    case 'pick-goal': {
+      if (!Object.hasOwn(goals, value)) break;
+      const types = goals[value].types ? [...goals[value].types] : selectedTrainingTypes(options);
+      const next = {...options, goal: value, types};
+      const rows = generateFromOptions(next);
+      setGeneratedPlan(next, rows);
+      break;
+    }
     case 'regenerate': {
       const showRoutine = Boolean(app.querySelector('.routine-details')?.open);
-      const rows = generate(options, data.settings);
+      const rows = generateFromOptions(options);
       setGeneratedPlan(options, rows, {showRoutine});
       break;
     }
@@ -944,7 +989,7 @@ document.addEventListener('click',event => {
       } else if (fix.kind === 'pose') {
         next.poses = [...new Set([...next.poses, ...fix.poses.filter(p => Object.hasOwn(selectablePoses, p))])];
       }
-      const rows = generate(next, data.settings);
+      const rows = generateFromOptions(next);
       setGeneratedPlan(next, rows, {showRoutine});
       break;
     }
@@ -1054,8 +1099,12 @@ document.addEventListener('click',event => {
       dialog.close();
       if (!session) break;
       const id = session.row.id;
-      if (!s.excluded.includes(id)) s.excluded.push(id);
-      session.plan.rows = session.plan.rows.filter((row,index)=>index<=session.index || row.id!==id);
+      const partner = sidePartner(id);
+      const removeIds = new Set(partner ? [id, partner] : [id]);
+      for (const removeId of removeIds) {
+        if (!s.excluded.includes(removeId)) s.excluded.push(removeId);
+      }
+      session.plan.rows = session.plan.rows.filter((row,index)=>index<=session.index || !removeIds.has(row.id));
       save();
       session.advance('excluded');
       break;
@@ -1090,12 +1139,14 @@ document.addEventListener('click',event => {
     case 'apply-proposals':
       document.querySelectorAll('input[name=proposal]:checked').forEach(input => {
         const proposal = summary.proposals[Number(input.value)];
-        if (proposal.key === 'level') s.level = proposal.value;
+        if (proposal.kind === 'exclude') {
+          if (!s.excluded.includes(proposal.key)) s.excluded.push(proposal.key);
+        } else if (proposal.key === 'level') s.level = proposal.value;
         else s.adjustments[proposal.key] = proposal.value;
       });
       summary.proposals = [];
       summary.persisted = save();
-      if (summary.persisted) snackbar('次回の負荷に反映しました。');
+      if (summary.persisted) snackbar('次回の条件と負荷に反映しました。');
       renderSummary();
       app.querySelector('.feedback select')?.focus();
       break;

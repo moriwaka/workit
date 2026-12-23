@@ -48,6 +48,9 @@ details.plan-editor { padding-block:6px }
 .plan-overview h2 { margin-bottom:6px }
 .plan-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px }
 .badge.subtle-badge { background:var(--bg); color:var(--muted); border:1px solid var(--line) }
+.badge.protect-badge { background:#fff2ec; color:#733c28; border:1px solid #f6d3c5 }
+.recovery-tip { background:#eef7f6; border:1px solid #cde4e1; color:#174c50; border-radius:10px; padding:11px 13px; font-size:.84rem; display:grid; gap:8px }
+.recovery-tip.is-caution { background:#fff2ec; border-color:#f6d3c5; color:#733c28 }
 .gear-tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:99px; font-size:.7rem; font-weight:720; color:#174c50; background:#e5f3f2; vertical-align:middle }
 .plan-time { color:var(--purple); font-size:clamp(2rem,6vw,3.6rem); font-weight:820; letter-spacing:-.045em; font-variant-numeric:tabular-nums; line-height:1.15 }
 .plan-time span { font-size:.45em; letter-spacing:0 }

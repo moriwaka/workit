@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=19';
+import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=20';
 import {curatedSource, evidence, intensity, references} from '../evidence.js?v=18';
-import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=26';
+import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=27';
 
 const defaultOptions = {purpose:'stretch', minutes:15, poses:Object.keys(poses)};
 const withinPhaseChanges = rows=>floorChanges(rows,{includePhaseBoundaries:false});
@@ -651,4 +651,72 @@ test('left/right split exercises are always scheduled as complete pairs', () => 
       }
     }
   }
+});
+
+test('protective joint load filter guards wrists, shoulders, lower back, and landing impact', () => {
+  const allPoses = Object.keys(poses);
+  const full = {poses:allPoses, noJump:false};
+  const base = {...defaultSettings, level:2, gear:['wall','step','band','chair']};
+
+  // Wrist/forearm and shoulder protection excludes planks, side planks, quadruped, and burpees
+  for (const blockedZone of ['forearm', 'shoulder']) {
+    const restricted = {...base, blocked:[blockedZone]};
+    for (const id of [
+      'hiit-right-side-plank-hold', 'hiit-low-plank-hip-dips', 'hiit-diagonal-mountain-climbers',
+      'hiit-donkey-kicks', 'hiit-4-lunge-jumps-1-burpee', 'rock-stretch', 'hiit-tricep-dips-on-couch'
+    ]) {
+      assert.ok(protectiveZones(exercises[id]).includes(blockedZone), `${id} should protect ${blockedZone}`);
+      assert.ok(!allowed(exercises[id], full, restricted), `${id} must be blocked for ${blockedZone}`);
+    }
+    // Non-weight-bearing side hip exercise remains allowed
+    assert.ok(allowed(exercises['side-clam'], full, restricted));
+  }
+
+  // Lower-back protection excludes prone spinal extension exercises
+  const noCore = {...base, blocked:['core']};
+  for (const id of ['hiit-cobra-push-ups', 'hiit-cobra-pulses', 'hiit-superman-lift-and-pull-back', 'hiit-swimmers']) {
+    assert.ok(!allowed(exercises[id], full, noCore), `${id} must be blocked for core/lower-back`);
+  }
+
+  // Ankle/calf protection excludes all jumping exercises; quad protection excludes standing jumps
+  const noCalf = {...base, blocked:['calf']};
+  const noQuad = {...base, blocked:['quad']};
+  for (const item of catalog.filter(e => Object.hasOwn(curatedSource, e.id) && e.jumps)) {
+    assert.ok(!allowed(item, full, noCalf), `Jump ${item.id} must be blocked for calf/ankle`);
+    if (['stand','standFloor','standKneel','chair'].includes(item.pose)) {
+      assert.ok(!allowed(item, full, noQuad), `Standing jump ${item.id} must be blocked for quad/knee`);
+    }
+  }
+});
+
+test('dose protects high-difficulty recovery rest, scales easy moves, and keeps paired transitions brief', () => {
+  const highSettings = {...defaultSettings, level:2};
+  // High-difficulty strength preserves >=25s recovery rest outside burn circuits
+  const hardStrength = dose(exercises['hiit-diamond-push-ups'], highSettings, {goal:'upper'});
+  const burnHard = dose(exercises['hiit-diamond-push-ups'], highSettings, {goal:'burn'});
+  assert.ok(hardStrength.rest >= 25);
+  assert.ok(burnHard.rest < hardStrength.rest);
+
+  // Easier exercises scale up reps for higher-level users compared with hard exercises
+  const easyMoveAtL2 = dose(exercises.squat, highSettings, {goal:'lower'});
+  assert.ok(easyMoveAtL2.reps > hardStrength.reps);
+
+  // Paired unilateral exercises keep second-side transition rest brief and never leak into single-row swaps
+  const options = {goal:'lower', minutes:20, poses:Object.keys(poses), noJump:true, level:2, gear:['wall','step']};
+  let seed = 1;
+  const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const rows = generate(options, defaultSettings, rng);
+  let foundPair = false;
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (sidePartner(rows[i].id) === rows[i + 1].id) {
+      foundPair = true;
+      assert.ok(rows[i + 1].rest <= 10);
+    }
+  }
+  assert.ok(foundPair);
+
+  const singleIndex = rows.findIndex(r => ['strength','stretch','cardio'].includes(exercises[r.id].type) && !sidePartner(r.id));
+  assert.ok(singleIndex >= 0);
+  const swaps = alternatives(rows, singleIndex, options, highSettings);
+  assert.ok(swaps.every(row => !sidePartner(row.id)));
 });

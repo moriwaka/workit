@@ -390,7 +390,7 @@ export const catalog = [
   exercise('back-ham','仰向けで太もも裏を伸ばす','back','backHam','stretch',['ham','shoulder'],['仰向けになり、片脚を上げて膝の少し下を両手で支える。反対の膝は曲げ、足裏は床につける。','上げた脚を伸ばしたまま、手前に少し引き寄せる。反対側も同様に。'],'膝を伸ばし切ろうとせず、太もも裏に軽い張りを感じるところまで。',{sides:true}),
   exercise('fallout','ベントニーフォールアウト（膝を外に倒す）','back','fallout','strength',['hip','core'],['仰向けで両膝を立てる。','骨盤を正面に保ち、片膝を少し外に倒して戻す。ゆっくり繰り返す。'],'膝を床につけようと押さない。',{sides:true}),
   exercise('bird','バードドッグ（対角の腕と脚を伸ばす）','all4','bird','strength',['shoulder','forearm','hip','core','upper'],['手を肩の下、膝を腰の下に置く。','片腕を前へ、反対側の脚を後ろへゆっくり伸ばす。途中で反対側に替える。'],'腰を反らさず、手足を高く上げない。',{level:1,sides:true}),
-  exercise('rock-stretch','ロックバック（四つん這いでお尻を引く）','all4','rock','stretch',['hip','core','shoulder','quad'],['手と膝を床につける。','手の位置を保ち、お尻をかかとに向けて少し引く。'],'肩や膝がつらくなる手前で止める。'),
+  exercise('rock-stretch','ロックバック（四つん這いでお尻を引く）','all4','rock','stretch',['hip','core','shoulder','forearm','quad'],['手と膝を床につける。','手の位置を保ち、お尻をかかとに向けて少し引く。'],'肩や膝がつらくなる手前で止める。'),
   exercise('hip-hinge','ヒップヒンジ（お尻を後ろへ引く）','stand','hipHinge','strength',['hip','ham','core'],['足を腰幅に置き、膝を軽くゆるめて手を腰へ。','背中を保ってお尻を後ろに引き、上体を少し前に傾けて戻る。'],'腰を丸めたり反らしたりしない。'),
   exercise('scapular-squeeze','肩甲骨を軽く寄せる','stand','scapula','strength',['shoulder','upper'],['立って腕を体の横に下ろす。','肩をすくめず、肩甲骨を軽く寄せて戻す。'],'腕を上げず、痛みの手前で止める。'),
   exercise('free-calf','立ってふくらはぎを伸ばす','stand','freeCalf','stretch',['calf','hip'],['片足を小さく前へ出す。','前の膝を曲げる。後ろ足はつま先を前に向け、膝を伸ばしてかかとを床につける。反対側も同様に。'],'ふらつく場合は壁を使う種目に替えるか、飛ばす。',{level:1,sides:true}),
