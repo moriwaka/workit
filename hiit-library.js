@@ -1,4 +1,4 @@
-import {trainingFor} from './hiit-training.js?v=1';
+import {trainingFor} from './hiit-training.js?v=2';
 
 // Movement names retain the original aliases for search and deduplication.
 export const hiitGroups = {
@@ -264,7 +264,7 @@ export const hiitExercises = Object.entries(families).flatMap(([subgroup,rows])=
     const [[slug]] = sources;
     const training = trainingFor(slug);
     if (!existingId && !training) return [];
-    const held = /(?:-hold$|-holds$|-hold-(?:right|left)$|^1-leg-hollow-hold-)/.test(slug);
+    const held = slug !== 'half-burpee-squat-hold' && /(?:-hold$|-holds$|-hold-(?:right|left)$|^1-leg-hollow-hold-)/.test(slug);
     return [{
       id:existingId ?? 'hiit-'+slug, existingId, name, group, subgroup,
       ...training, pose, requiredPoses:requiredPoses[pose],

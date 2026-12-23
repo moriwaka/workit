@@ -1,10 +1,10 @@
-import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=20';
+import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=21';
 import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=28';
-import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=25';
+import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=26';
 import {Guide} from './guide.js?v=31';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
 import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=17';
-import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
+import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=4';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');

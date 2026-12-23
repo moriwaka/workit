@@ -1,4 +1,4 @@
-import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=18';
+import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=21';
 import {sideSwitchSeconds} from './planner.js?v=23';
 
 const pink = '#ed865f';
@@ -317,8 +317,30 @@ export function setDiagramFrame(canvas, frame) {
   state.paused = frame !== 'play';
   state.started = null;
   const last = state.poses.length-1;
-  const index = frame === 'end' ? (last===4 ? 1 : last) : frame.startsWith('pose-') ? Number(frame.slice(5)) : 0;
+  const endIndex = state.exercise.motion==='march' ? 1 : last===4 ? 2 : last;
+  const index = frame === 'end' ? endIndex : frame.startsWith('pose-') ? Number(frame.slice(5)) : 0;
   draw(canvas,state.poses[index],state.poses[index],index ? 1 : 0,index);
+}
+
+function holdTargetIndex(poses) {
+  const first = JSON.stringify(poses[0]);
+  const last = JSON.stringify(poses.at(-1));
+  if (first !== last) return poses.length - 1;
+  for (let i = 1; i < poses.length - 1; i++) {
+    if (JSON.stringify(poses[i]) !== first) return i;
+  }
+  return 1;
+}
+
+function drawHeldSequence(canvas,state,elapsed) {
+  const target = holdTargetIndex(state.poses);
+  const segments = Math.max(1,target);
+  const progress = Math.max(0,Math.min(segments,(elapsed-.5)/.9));
+  const stage = Math.min(segments-1,Math.floor(progress));
+  const ratio = Math.min(1,progress-stage);
+  const smooth = ratio * ratio * (3-2*ratio);
+  draw(canvas,state.poses[stage],state.poses[stage+1],smooth,ratio<.5 ? stage : stage+1);
+  if (progress >= segments) state.paused = true;
 }
 
 function drawSequence(canvas,state,elapsed) {
@@ -348,7 +370,8 @@ function animate(now) {
     state.started ??= now;
     const elapsed = (now - state.started) / 1000;
     if (state.poses.length>2) {
-      drawSequence(canvas,state,elapsed);
+      if (state.exercise.held) drawHeldSequence(canvas,state,elapsed);
+      else drawSequence(canvas,state,elapsed);
       continue;
     }
     const [first,last] = state.poses;

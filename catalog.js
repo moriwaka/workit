@@ -1,4 +1,4 @@
-import {hiitGuided} from './hiit-library.js?v=3';
+import {hiitGuided} from './hiit-library.js?v=4';
 
 export const poses = { stand: '立位', sit: '床の座位', back: '仰向け', all4: '四つん這い', kneel: '膝立ち', side: '横向き',
   plank:'プランク・手足支持', prone:'うつ伏せ' };
@@ -185,7 +185,7 @@ const motions = {
   openBook: [{le:[126,163],lh:[160,154],re:[126,173],rh:[159,169]},
     {ls:[99,168],le:[93,141],lh:[80,116],head:[76,166],neck:[93,179],re:[126,173],rh:[159,169]}],
   catCow: [{head:[216,101],neck:[197,119],hip:[125,130]},{head:[205,127],neck:[190,110],hip:[126,116],ls:[191,116],rs:[181,113]}],
-  child: [{},{hip:[102,173],head:[177,179],neck:[159,169],ls:[164,163],rs:[155,160],le:[180,177],re:[174,170]}],
+  child: [{},{hip:[92,162],head:[170,174],neck:[151,164],ls:[156,160],rs:[146,158],le:[178,178],re:[170,172]}],
   quadReach: [{},{re:[212,118],rh:[248,118]}],
   kneelShift: [{}, {head:[167,62],neck:[164,81],hip:[157,130],ls:[153,87],rs:[174,87],le:[150,111],re:[178,111],lh:[151,131],rh:[180,130]}],
   kneelHinge: [{}, {head:[187,81],neck:[173,96],hip:[136,139],ls:[163,102],rs:[183,101],le:[151,122],re:[170,120],lh:[144,141],rh:[158,140]}]
@@ -213,6 +213,7 @@ export const stepStages = [
     le:[223,78],re:[205,76],lh:[224,104],rh:[204,102],lk:[207,140],rk:[222,138]}},
   {caption:'あとから上げた足を台から外す',points:{...stepNeutral,...leadOnStep,
     head:[196,37],neck:[187,58],hip:[178,115],ls:[191,68],rs:[179,65],
+    le:[198,95],re:[171,90],lh:[200,117],rh:[165,112],
     lk:[209,143],rk:[164,143],rf:[153,160],rt:[176,164]}},
   {caption:'あとから上げた足を先に下ろす',button:'片足を下ろす',points:{...stepNeutral,...leadOnStep,
     head:[174,40],neck:[164,61],hip:[150,112],ls:[171,70],rs:[157,67],
@@ -283,12 +284,21 @@ function footTip(points, side, exercise) {
   return [x+10,y+2];
 }
 
+const armArcMid = {ls:[140,65],rs:[162,65],le:[112,68],re:[190,68],lh:[89,64],rh:[213,64]};
+const warriorMid = {...warriorFeet,hip:[160,127],head:[160,39],neck:[160,60],ls:[148,67],rs:[170,67],
+  le:[122,71],re:[196,71],lh:[99,72],rh:[219,72],lk:[121,160],rk:[188,158]};
+const elbowMid = {le:[135,99],re:[168,99],lh:[112,99],rh:[191,99]};
+
 export function frames(exercise) {
   const staged = exercise.diagram?.stages ?? diagramStages[exercise.motion];
   if (staged) return staged.map(stage=>stage.points);
   const motion = motions[exercise.motion];
   const stages = exercise.motion==='toe' ? toeFrames
-    : exercise.motion==='march' ? [{},motion[0],{},motion[1],{}] : motion;
+    : exercise.motion==='march' ? [{},motion[0],{},motion[1],{}]
+    : exercise.motion==='mountain' ? [motion[0],armArcMid,motion[1]]
+    : exercise.motion==='warrior' ? [motion[0],warriorMid,motion[1]]
+    : exercise.motion==='elbowBend' ? [motion[0],elbowMid,motion[1],elbowMid,motion[0]]
+    : motion;
   return stages.map(delta => {
     const points = {...bases[exercise.pose],...delta};
     // Older exercise data may provide either foot endpoint independently.

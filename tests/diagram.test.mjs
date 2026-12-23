@@ -88,4 +88,84 @@ test('heel digs animate when a scheduled frame predates opening or replaying the
     assert.notDeepEqual(marks,center);
     assert.notDeepEqual(marks,left);
   });
+
+  await t.test('multi-frame held exercises settle in the hold pose instead of looping', () => {
+    attachDiagram(canvas,exercises['hiit-high-plank-hold']);
+    const start=[...marks];
+    frame(20000);
+    frame(20900);
+    const moving=[...marks];
+    assert.notDeepEqual(moving,start);
+    frame(22000);
+    const settled=[...marks];
+    frame(25000);
+    assert.deepEqual(marks,settled);
+
+    attachDiagram(canvas,exercises.mountain);
+    frame(30000);
+    frame(31400);
+    const midArm=[...marks];
+    frame(33500);
+    const top=[...marks];
+    assert.notDeepEqual(midArm,top);
+    frame(36000);
+    assert.deepEqual(marks,top);
+  });
+});
+
+test('biomechanical review invariants hold across catalog and HIIT animations', async () => {
+  const {frames} = await import('../catalog.js?v=20');
+  const dist = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+  // Every HIIT exercise's main movement button must differ from its starting pose.
+  for (const item of hiitExercises) {
+    if (!item.diagram?.stages) continue;
+    const {stages} = item.diagram;
+    const main = stages.find(stage=>stage.button==='主な動き');
+    if (main) {
+      assert.notDeepEqual(main.points,stages[0].points,`${item.id} main pose should differ from start`);
+    }
+  }
+
+  // Dynamic burpee variant should not be classified as a static hold.
+  assert.equal(exercises['hiit-half-burpee-squat-hold'].held,false);
+
+  // Segment proportions stay anatomically plausible in reviewed poses.
+  const stepF5 = frames(exercises['step-up'])[5];
+  assert.ok(dist(stepF5.ls,stepF5.le)<40 && dist(stepF5.rs,stepF5.re)<40);
+  const floorDip = frames(exercises['hiit-floor-tricep-dips'])[0];
+  assert.ok(dist(floorDip.ls,floorDip.le)<45 && dist(floorDip.le,floorDip.lh)<45);
+  const sidePlank = frames(exercises['hiit-right-side-plank-hold'])[0];
+  assert.ok(dist(sidePlank.ls,sidePlank.le)<=42);
+  const sideCrunch = frames(exercises['hiit-side-plank-crunches-right'])[1];
+  assert.ok(dist(sideCrunch.rp,sideCrunch.rk)>=25);
+  const toeTap = frames(exercises['hiit-push-up-toe-tap'])[4];
+  assert.ok(dist(toeTap.le,toeTap.lh)<45);
+  const skater = frames(exercises['hiit-skater-jumps'])[0];
+  assert.ok(dist(skater.re,skater.rh)<45);
+  const situp = frames(exercises['hiit-regular-ol-situps'])[2];
+  assert.ok(dist(situp.neck,situp.hip)<70);
+  const butterfly = frames(exercises['hiit-butterfly-crunches'])[0];
+  assert.ok(dist(butterfly.rk,butterfly.rf)>=28);
+  const child = frames(exercises['child-pose'])[1];
+  assert.ok(dist(child.hip,child.rk)>=24);
+
+  // Arcing arm movements avoid mid-transition limb collapse.
+  for (const id of ['mountain','warrior-one','elbow-range','hiit-swimmers']) {
+    const seq = frames(exercises[id]);
+    for (let i=1;i<seq.length;i++) {
+      const a = seq[i-1], b = seq[i];
+      for (const [p1,p2] of [['ls','le'],['le','lh'],['rs','re'],['re','rh']]) {
+        const mid1 = [(a[p1][0]+b[p1][0])/2,(a[p1][1]+b[p1][1])/2];
+        const mid2 = [(a[p2][0]+b[p2][0])/2,(a[p2][1]+b[p2][1])/2];
+        assert.ok(dist(mid1,mid2)>14,`${id} f${i-1}->${i} ${p1}-${p2} collapsed`);
+      }
+    }
+  }
+
+  // Cossack squats pass through center and flex the extended foot's toes upward.
+  const cossackSeq = frames(exercises['hiit-cossack-squats']);
+  assert.equal(cossackSeq.length,5);
+  assert.deepEqual(cossackSeq[2],cossackSeq[0]);
+  assert.ok(cossackSeq[1].rt[1]<cossackSeq[1].rf[1]-10);
 });

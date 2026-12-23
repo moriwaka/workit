@@ -1,4 +1,4 @@
-import {hiitPosesForDrawing as poses} from './hiit-poses.js?v=1';
+import {hiitPosesForDrawing as poses} from './hiit-poses.js?v=2';
 import {heelTapJumpDiagram} from './heel-tap-jump.js?v=1';
 
 const fit = (slug,title)=>({title:'Fitnopia「'+title+'」',url:'https://fitnopia.com/en/exercises/'+slug});
@@ -73,10 +73,10 @@ const plans = {
   'hand-release-push-ups': [[reference('U.S. Army「Hand-Release Push-Up」','https://www.army.mil/aft/')],'plank lowPush prone released extendedArms prone plank'],
   'diamond-push-ups': [[diamond],'diamondStart diamondLow diamondStart'],
   'diamond-to-wide-push-ups': [[diamond,wide],'diamondStart diamondLow diamondStart widePush lowWidePush widePush diamondStart'],
-  'negative-push-ups': [[negative],'plank plank lowPush prone plank'],
+  'negative-push-ups': [[negative],'plank midPush lowPush lowPush plank'],
   'low-push-up-hold': [[reference('Calisteniapp「Bottom-position isometric push-up hold」','https://calisteniapp.com/exercises/bottom_position_isometric_push_up_hold/EX305')],'plank lowPush lowPush plank'],
-  'push-back-push-ups': [[push,ohio('Blast Off Planks')],'plank lowPush plank frogging plank'],
-  'walking-push-ups': [[ohio('Alligator Push Ups'),push],'plank lowPush plank widePush lowWidePush widePush plank'],
+  'push-back-push-ups': [[push,ohio('Blast Off Planks')],'plank lowPush plank pushBack plank'],
+  'walking-push-ups': [[ohio('Alligator Push Ups'),push],'plank lowPush plank plankLateral lowPushLateral plankLateral plank'],
   'push-up-childs-pose': [[push,fit('childs-pose','Child’s Pose')],'plank lowPush plank quadruped child quadruped plank'],
   'push-up-shoulder-tap': [[push,shoulderTap],'plank lowPush plank plankTap plank plankTapOther plank'],
   'push-up-toe-tap': [[push,plankPike],'plank lowPush plank pike pushPikeToe plank lowPush plank pike pushPikeToeOther plank'],
@@ -94,7 +94,7 @@ const plans = {
   'scapular-push-ups': [[reference('Physitrack「Scapular Push Up Plus」','https://na.physitrack.com/home-exercise-video/scapular-push-up-plus')],'scapularHigh scapularLow scapularHigh'],
   'superman-lift-and-pull-back': [[fit('superman','Superman')],'supermanStart superman supermanRow superman supermanStart'],
   'superwoman-arm-raises': [[ohio('Y T W')],'supermanStart armsProne supermanStart'],
-  'swimmers': [[fit('superman','Superman')],'superman supermanSweep superman'],
+  'swimmers': [[fit('superman','Superman')],'superman supermanMid supermanSweep supermanMid superman'],
   'high-plank-arm-raises': [[armReach],'plank plankReach plank plankReachOther plank'],
   'tricep-dips-on-couch': [[dips],'chairDip chairDipLow chairDip'],
   'divebomb-pushups': [[fit('diving-pushups','Diving Pushups')],'pike pikeLow lowPush cobra pike'],
@@ -159,10 +159,10 @@ const plans = {
   'sumo-squat-pulses-3x': [[sumo,pulse],'wideStand sumo widePulse sumo widePulse sumo widePulse sumo wideStand'],
   'sumo-holds': [[sumo,fit('deep-squat-hold','Deep Squat Hold')],'wideStand sumo sumo wideStand'],
   'squat-to-heel-raise': [[airSquat,fit('calf-raises','Calf Raises')],'stand squat stand heelRaise stand'],
-  'squat-to-calf-raise': [[airSquat,fit('calf-raises','Calf Raises')],'stand squat heelReach stand'],
+  'squat-to-calf-raise': [[airSquat,fit('calf-raises','Calf Raises')],'stand squat heelReach heelRaise stand'],
   'squat-walks': [[reference('Iridium「Duck Walk」','https://iridium.fit/exercises/legs/duck-walk')],'squat squatStep squat squatStepOther squat squatStepOther squat squatStep squat'],
   'low-side-walks': [[ohio('Lateral Walks')],'sumo lateralWalkOut lateralWalkIn sumo'],
-  'cossack-squats': [[fit('cossack-squats','Cossack Squats')],'wideStand lateral lateralOther wideStand'],
+  'cossack-squats': [[fit('cossack-squats','Cossack Squats')],'wideStand cossack wideStand cossackOther wideStand'],
   'close-stance-squat-pulses': [[airSquat,pulse],'narrowSquat narrowPulse narrowSquat'],
   'predator-squats': [[nasm('prisoner-squat','Prisoner Squat')],'prisonerStand prisoner prisonerStand'],
   'forward-lunges': [[frontLunge],'stand lungeStand lunge lungeStand stand lungeStandOther lungeOther lungeStandOther stand'],
@@ -242,7 +242,7 @@ const plans = {
   'tuck-jumps': [[nasm('tuck-jump','Tuck Jump')],'stand landing jump tuck jump landing stand'],
   '1-squat-1-squat-jump': [[airSquat,squatJump],'stand squat stand squat jump landing stand'],
   'pop-squats': [[sweat('pop-squat','Pop Squat')],'narrow jumpingJack jackWideSquat jumpingJack narrow'],
-  'squat-reach-no-jump': [[airSquat,fit('calf-raises','Calf Raises')],'stand squat heelReach stand'],
+  'squat-reach-no-jump': [[airSquat,fit('calf-raises','Calf Raises')],'stand squat heelReach heelRaise stand'],
   'skater-steps-no-jump': [[sweat('skaters','Skaters')],'skaterStart narrow skaterOther narrow skaterStart'],
   'bodyweight-thrusters-no-jump': [[thruster],'thrusterReady thrusterSquat heelReach thrusterReady'],
   'skater-jumps': [[skate],'skaterStart skaterAir skaterOther skaterAir skaterStart'],
@@ -255,19 +255,39 @@ const plans = {
   'bodyweight-thrusters': [[thruster,squatJump],'thrusterReady thrusterSquat jump landing thrusterReady']
 };
 
+function poseDistance(a, b) {
+  return Object.keys(a).reduce((sum, key) => sum + Math.hypot(a[key][0] - b[key][0], a[key][1] - b[key][1]), 0);
+}
+
+function mainStageIndex(keys) {
+  const start = poses[keys[0]];
+  let bestIndex = 1;
+  let bestScore = -1;
+  for (let i = 1; i < keys.length; i++) {
+    if (keys[i] === keys[0]) continue;
+    const score = poseDistance(start, poses[keys[i]]);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
 export function trainingFor(slug) {
   if (slug==='heel-tap-jumps') return {diagram:heelTapJumpDiagram,writtenSources:heelTapJumpDiagram.references};
   const plan = plans[slug];
   if (!plan) return null;
   const [writtenSources,sequence,sides=false] = plan;
   const keys = sequence.split(' ');
+  const mainIndex = mainStageIndex(keys);
   const stages = keys.map((key,index)=> {
     if (!poses[key]) throw new Error('Missing animation pose: '+key+' for '+slug);
-    const button = index===0 ? '開始姿勢' : index===1 ? '主な動き' : undefined;
+    const button = index===0 ? '開始姿勢' : index===mainIndex ? '主な動き' : undefined;
     return {points:poses[key],button};
   });
   const support = slug.includes('wall-sit') ? 'wall' : slug==='tricep-dips-on-couch' ? 'chair' : undefined;
-  const stageSeconds = slug==='3-second-hold-low-squats' ? 1.5 : slug==='negative-push-ups' ? 1.25
+  const stageSeconds = slug==='3-second-hold-low-squats' ? 1.5 : slug==='negative-push-ups' ? 1.1
     : slug==='fast-feet' ? .3 : keys.length>6 ? .48 : .68;
   return {writtenSources,sides,diagram:{stages,support,stageSeconds}};
 }
