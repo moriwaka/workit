@@ -1,4 +1,4 @@
-import {catalog, exercises, poses, gear, zones, purposes, isMainType} from './catalog.js?v=18';
+import {catalog, exercises, poses, gear, zones, purposes, goals, regions, regionZones, isMainType} from './catalog.js?v=19';
 import {curatedSource} from './evidence.js?v=18';
 
 export const defaultSettings = {
@@ -10,31 +10,102 @@ export const sideSwitchSeconds = 3;
 const maxPlanRows = 64;
 const cooldownTargets = {10:60,15:90,20:120,30:180,40:240};
 const mainTypeBits = {strength:1,stretch:2,cardio:4};
-const comparisonBeamSize = 100;
+const comparisonBeamSize = 64;
+const maxCandidateUnits = 44;
 export const ratingLabels = {easy:'余裕あり', okay:'ちょうどよい', hard:'きつい'};
 // Keep the old overlap status readable in existing histories and backups.
 export const statusLabels = {done:'完了', skipped:'スキップ', excluded:'今後も除外', pain:'痛みで停止', stopped:'中断', overlap:'負荷の重複でスキップ'};
 
+const regionKeys = Object.keys(regions);
+const regionSets = Object.fromEntries(regionKeys.map(key => [key, new Set(regionZones[key])]));
+const regionBits = Object.fromEntries(regionKeys.map((key, index) => [key, 1 << index]));
+const gearKeys = Object.keys(gear);
+const gearBits = Object.fromEntries(gearKeys.map((key, index) => [key, 1 << index]));
+
+const exerciseRegionInfo = new Map(catalog.map(item => {
+  const list = regionKeys.filter(key => item.load.some(zone => regionSets[key].has(zone)));
+  const mask = list.reduce((bits, key) => bits | regionBits[key], 0);
+  return [item.id, {list, mask}];
+}));
+
+export function exerciseRegions(exercise) {
+  return exerciseRegionInfo.get(exercise.id)?.list ?? [];
+}
+
+// Detect explicit left/right exercise pairs so both sides are scheduled together.
+const sidePairMap = new Map();
+const rightSidePartner = new Map();
+for (const item of catalog) {
+  let partner = null;
+  if (item.id.endsWith('-right')) partner = item.id.slice(0,-6) + '-left';
+  else if (item.id.endsWith('-r')) partner = item.id.slice(0,-2) + '-l';
+  else if (item.id.includes('-right-')) partner = item.id.replace('-right-','-left-');
+  else if (item.id.startsWith('hiit-right-')) partner = item.id.replace('hiit-right-','hiit-left-');
+  if (partner && Object.hasOwn(exercises, partner)) {
+    sidePairMap.set(item.id, partner);
+    sidePairMap.set(partner, item.id);
+    rightSidePartner.set(item.id, partner);
+  }
+}
+
+export function sidePartner(id) {
+  return sidePairMap.get(id) ?? null;
+}
+
+export function effectiveSettings(options, settings) {
+  if (!options || (options.level === undefined && options.gear === undefined)) return settings;
+  return {
+    ...settings,
+    ...(options.level === undefined ? {} : {level: options.level}),
+    ...(options.gear === undefined ? {} : {gear: options.gear})
+  };
+}
+
+export function selectedGoal(options) {
+  return options?.goal && Object.hasOwn(goals, options.goal) ? options.goal : null;
+}
+
 export function allowed(exercise, options, settings) {
+  const s = effectiveSettings(options, settings);
   return Object.hasOwn(curatedSource,exercise.id)
     && (exercise.requiredPoses ?? [exercise.pose]).every(pose=>options.poses.includes(pose))
     && (!exercise.jumps || !options.noJump)
-    && exercise.level <= settings.level
-    && exercise.gear.every(item => settings.gear.includes(item))
-    && !exercise.load.some(zone => settings.blocked.includes(zone))
-    && !settings.excluded.includes(exercise.id);
+    && exercise.level <= s.level
+    && exercise.gear.every(item => s.gear.includes(item))
+    && !exercise.load.some(zone => s.blocked.includes(zone))
+    && !s.excluded.includes(exercise.id);
 }
 
-export function dose(exercise, settings) {
-  const adjustment = settings.adjustments[exercise.id] || 0;
+const restBaseByLevel = {
+  stretch: [25, 22, 18],
+  cardio: [35, 30, 22],
+  strength: [30, 25, 20]
+};
+
+export function dose(exercise, settings, options = {}) {
+  const s = effectiveSettings(options, settings);
+  const goal = selectedGoal(options);
+  const adjustment = s.adjustments[exercise.id] || 0;
+  const restShift = goal === 'burn' ? -5 : goal === 'recovery' ? 2 : 0;
+  const clampRest = base => Math.max(10, Math.min(180, base + restShift - adjustment * 3));
   switch (exercise.type) {
     case 'warm': return {id:exercise.id, seconds:45, rest:12};
     case 'cool': return {id:exercise.id, seconds:45, rest:10};
-    case 'stretch': return {id:exercise.id, seconds:Math.max(10,15 + settings.level * 3 + adjustment * 3) * (exercise.sides ? 2 : 1), rest:25 - adjustment * 3};
-    case 'cardio': return {id:exercise.id,seconds:(15 + settings.level * 5 + adjustment * 2) * (exercise.sides ? 2 : 1),rest:35 - adjustment * 3};
-    case 'strength':
-      if (exercise.timed) return {id:exercise.id,seconds:2 * (10 + settings.level * 2 + adjustment),rest:30 - adjustment * 3};
-      return {id:exercise.id, reps:(4 + settings.level * 2 + adjustment) * (exercise.sides ? 2 : 1), rest:30 - adjustment * 3};
+    case 'stretch': {
+      const bonus = goal === 'recovery' ? (exercise.sides ? 3 : 5) : 0;
+      const base = Math.max(10, 15 + s.level * 3 + adjustment * 3 + bonus);
+      return {id:exercise.id, seconds: base * (exercise.sides ? 2 : 1), rest: clampRest(restBaseByLevel.stretch[s.level])};
+    }
+    case 'cardio': {
+      const bonus = goal === 'burn' ? (exercise.sides ? 2 : 5) : 0;
+      const base = Math.max(10, 15 + s.level * 5 + adjustment * 2 + bonus);
+      return {id:exercise.id, seconds: base * (exercise.sides ? 2 : 1), rest: clampRest(restBaseByLevel.cardio[s.level])};
+    }
+    case 'strength': {
+      const rest = clampRest(restBaseByLevel.strength[s.level]);
+      if (exercise.timed) return {id:exercise.id, seconds: 2 * Math.max(5, 10 + s.level * 2 + adjustment), rest};
+      return {id:exercise.id, reps: Math.max(2, 4 + s.level * 2 + adjustment) * (exercise.sides ? 2 : 1), rest};
+    }
   }
 }
 
@@ -69,7 +140,10 @@ const upright = new Set(['stand','standFloor','standKneel','chair']);
 const floorChange = (first,second)=>Number(upright.has(first)!==upright.has(second));
 const phaseOf = item => isMainType(item.type) ? 'main' : item.type;
 
-export function selectedTrainingTypes({types,purpose}) {
+export function selectedTrainingTypes(options) {
+  const goal = selectedGoal(options);
+  if (goal && goals[goal].types) return [...goals[goal].types];
+  const {types, purpose} = options ?? {};
   return types ?? (purpose==='mixed' ? ['strength','stretch'] : isMainType(purpose) ? [purpose] : []);
 }
 
@@ -103,7 +177,7 @@ const phaseExercises = {
   side:{warm:['warm-side-clam'],cool:['cool-side-clam']}
 };
 
-function phasePlan(pool, targetPose, phase, minutes, firstMove) {
+function phasePlan(pool, targetPose, phase, minutes, firstMove, goalKey) {
   const candidatePoses = [targetPose,...Object.keys(poses).filter(pose=>pose!==targetPose
     && !floorChange(targetPose,pose)),...Object.keys(poses).filter(pose=>floorChange(targetPose,pose))];
   const available = new Set(pool.map(item=>item.id));
@@ -114,10 +188,10 @@ function phasePlan(pool, targetPose, phase, minutes, firstMove) {
   if (ids.includes('march') && ids.includes('warm-elbow')) ids.splice(ids.indexOf('warm-elbow'),1);
   if (ids.includes('slow-march') && ids.includes('cool-stand-breath')) ids.splice(ids.indexOf('cool-stand-breath'),1);
   if (ids.includes('sit-ankles') && ids.includes('warm-sit-wrist')) ids.splice(ids.indexOf('warm-sit-wrist'),1);
-  if (phase === 'warm' && firstMove?.load.includes('shoulder') && ids.includes('warm-shoulder')) {
+  if (phase === 'warm' && (goalKey === 'upper' || firstMove?.load.includes('shoulder')) && ids.includes('warm-shoulder')) {
     ids.splice(ids.indexOf('warm-shoulder'),1);
     ids.push('warm-shoulder');
-  } else if (phase === 'warm' && firstMove?.load.includes('quad') && ids.includes('warm-knee')) {
+  } else if (phase === 'warm' && (goalKey === 'lower' || firstMove?.load.includes('quad')) && ids.includes('warm-knee')) {
     ids.splice(ids.indexOf('warm-knee'),1);
     ids.push('warm-knee');
   }
@@ -185,10 +259,261 @@ function mixPhase(rows,pool,phase,minutes,spareSeconds,spareRows) {
   return rows;
 }
 
+function levelFitScore(item, targetLevel, stretchMaxLevel = targetLevel) {
+  if (item.type === 'stretch') {
+    if (targetLevel === 0) return 1.0;
+    const cap = Math.min(targetLevel, stretchMaxLevel);
+    if (targetLevel === 1) return item.level >= cap ? 2.2 : 1.5;
+    return item.level >= cap ? 2.8 : item.level === 1 ? 2.1 : 1.2;
+  }
+  if (targetLevel === 0) return 1.0;
+  if (targetLevel === 1) return item.level === 1 ? 2.4 : 0.5;
+  return item.level === 2 ? 3.2 : item.level === 1 ? 1.5 : -0.4;
+}
+
+function focusFitScore(regionList, focusSet) {
+  if (!focusSet) return 1.0;
+  if (!regionList.length) return 0;
+  const hits = regionList.filter(region => focusSet.has(region)).length;
+  if (hits === regionList.length) return 1.6;
+  if (hits > 0) return 1.0;
+  return -1.4;
+}
+
+function goalBonusScore(item, goalKey, regionList) {
+  if (goalKey === 'burn') {
+    return (item.type === 'cardio' ? 0.65 : 0) + (regionList.length >= 2 ? 0.35 : 0);
+  }
+  if (goalKey === 'recovery') {
+    return item.held ? 0.45 : 0.1;
+  }
+  if (goalKey === 'balance') {
+    return regionList.length >= 2 ? 0.25 : 0;
+  }
+  return 0;
+}
+
+function buildMoveUnits(main, options, settings, openings, closings, warmTimes, coolTimes, random) {
+  const goalKey = selectedGoal(options);
+  const goalSpec = goalKey ? goals[goalKey] : null;
+  const focusSet = goalSpec?.focusRegions ? new Set(goalSpec.focusRegions) : null;
+  const stretchLevels = main.filter(item => item.type === 'stretch').map(item => item.level);
+  const stretchMaxLevel = stretchLevels.length ? Math.max(...stretchLevels) : settings.level;
+  const mainById = new Map(main.map(item => [item.id, item]));
+  const units = [];
+
+  for (const item of main) {
+    const partnerId = sidePartner(item.id);
+    if (partnerId && mainById.has(partnerId)) {
+      if (!rightSidePartner.has(item.id)) continue;
+      const partner = mainById.get(partnerId);
+      const rows = [dose(item, settings, options), dose(partner, settings, options)];
+      const regInfo = exerciseRegionInfo.get(item.id) ?? {list:[], mask:0};
+      const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
+      const focusFit = focusFitScore(regInfo.list, focusSet);
+      const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
+      const goalBonus = goalBonusScore(item, goalKey, regInfo.list);
+      const time = rows.reduce((sum, row) => sum + scheduledEffort(row) + row.rest, 0);
+      units.push({
+        id: item.id,
+        items: [item, partner],
+        item,
+        rows,
+        rowCount: 2,
+        type: item.type,
+        typeBit: mainTypeBits[item.type],
+        pose: item.pose,
+        isUpright: upright.has(item.pose),
+        level: Math.max(item.level, partner.level),
+        regionList: regInfo.list,
+        regionMask: regInfo.mask,
+        gearMask: gMask,
+        hasGear: gMask !== 0,
+        gearAligned: gMask !== 0 && focusFit > 0,
+        focusFit,
+        levelFit,
+        goalBonus,
+        priority: random(),
+        time,
+        opening: openings[item.id],
+        closing: closings[partner.id],
+        warmTime: warmTimes[item.id],
+        coolTime: coolTimes[partner.id]
+      });
+      continue;
+    }
+
+    const row = dose(item, settings, options);
+    const regInfo = exerciseRegionInfo.get(item.id) ?? {list:[], mask:0};
+    const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
+    const focusFit = focusFitScore(regInfo.list, focusSet);
+    const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
+    const goalBonus = goalBonusScore(item, goalKey, regInfo.list);
+    units.push({
+      id: item.id,
+      items: [item],
+      item,
+      rows: [row],
+      rowCount: 1,
+      type: item.type,
+      typeBit: mainTypeBits[item.type],
+      pose: item.pose,
+      isUpright: upright.has(item.pose),
+      level: item.level,
+      regionList: regInfo.list,
+      regionMask: regInfo.mask,
+      gearMask: gMask,
+      hasGear: gMask !== 0,
+      gearAligned: gMask !== 0 && focusFit > 0,
+      focusFit,
+      levelFit,
+      goalBonus,
+      priority: random(),
+      time: scheduledEffort(row) + row.rest,
+      opening: openings[item.id],
+      closing: closings[item.id],
+      warmTime: warmTimes[item.id],
+      coolTime: coolTimes[item.id]
+    });
+  }
+
+  return selectCandidateUnits(units);
+}
+
+function selectCandidateUnits(units) {
+  if (units.length <= maxCandidateUnits) {
+    return units.map((unit, index) => ({...unit, index}));
+  }
+  const rank = unit => unit.focusFit * 3.0 + unit.levelFit * 2.2 + unit.goalBonus * 1.2 + unit.priority * 1.4;
+  const chosen = new Set();
+  const add = unit => {
+    if (chosen.size < maxCandidateUnits) chosen.add(unit);
+  };
+
+  // Always retain equipment exercises so chosen gear can be actively incorporated.
+  for (const unit of units.filter(item => item.hasGear).sort((a,b) => rank(b) - rank(a))) {
+    add(unit);
+  }
+
+  // Ensure coverage across type x posture-block x region buckets.
+  const buckets = new Map();
+  for (const unit of units) {
+    const primaryRegion = unit.regionList[0] ?? 'none';
+    const key = `${unit.type}:${unit.isUpright ? 'u' : 'f'}:${primaryRegion}`;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(unit);
+  }
+  const bucketLists = [...buckets.values()].map(list => list.sort((a,b) => rank(b) - rank(a)));
+  for (let depth = 0; chosen.size < maxCandidateUnits; depth++) {
+    let added = false;
+    for (const list of bucketLists) {
+      if (depth < list.length) {
+        add(list[depth]);
+        added = true;
+      }
+      if (chosen.size >= maxCandidateUnits) break;
+    }
+    if (!added) break;
+  }
+
+  return [...chosen].map((unit, index) => ({...unit, index}));
+}
+
+const floorPoseOrder = {sit:0, back:1, side:2, all4:3, kneel:4, plank:5, prone:6};
+const uprightPoseOrder = {stand:0, chair:1, standKneel:2, standFloor:3};
+
+function intensityWeight(unit) {
+  const typeWeight = unit.type === 'cardio' ? 2.4 : unit.type === 'strength' ? 1.5 : 0.4;
+  return typeWeight + unit.level * 1.2 + (unit.item.jumps ? 0.8 : 0) + (unit.regionList.length >= 2 ? 0.3 : 0);
+}
+
+function orderBlockUnits(blockUnits, isUpright) {
+  if (blockUnits.length <= 1) return blockUnits;
+  const active = blockUnits.filter(unit => unit.type !== 'stretch');
+  const stretches = blockUnits.filter(unit => unit.type === 'stretch');
+  const poseRank = isUpright ? uprightPoseOrder : floorPoseOrder;
+
+  const arrangeGroup = (group, curve) => {
+    if (group.length <= 1) return group;
+    const byPose = new Map();
+    for (const unit of group) {
+      if (!byPose.has(unit.pose)) byPose.set(unit.pose, []);
+      byPose.get(unit.pose).push(unit);
+    }
+    const orderedPoses = [...byPose.keys()].sort((a,b) => (poseRank[a] ?? 9) - (poseRank[b] ?? 9));
+    return orderedPoses.flatMap(pose => {
+      const items = [...byPose.get(pose)];
+      if (items.length <= 1) return items;
+      if (curve) {
+        // Place lighter entry first, build intensity toward the middle, avoid consecutive identical exercises/regions.
+        const sorted = items.sort((a,b) => intensityWeight(a) - intensityWeight(b));
+        const peakOrder = [];
+        let left = 0;
+        let right = sorted.length - 1;
+        let toEnd = false;
+        const front = [];
+        const back = [];
+        while (left <= right) {
+          if (left === right) {
+            front.push(sorted[left]);
+            break;
+          }
+          if (!toEnd) {
+            front.push(sorted[left++]);
+            back.unshift(sorted[left++]);
+          } else {
+            front.push(sorted[right--]);
+            back.unshift(sorted[right--]);
+          }
+          toEnd = !toEnd;
+        }
+        peakOrder.push(...front, ...back);
+        return spreadRepeats(peakOrder);
+      }
+      return spreadRepeats(items);
+    });
+  };
+
+  return [...arrangeGroup(active, true), ...arrangeGroup(stretches, false)];
+}
+
+function spreadRepeats(units) {
+  if (units.length <= 2) return units;
+  const remaining = [...units];
+  const result = [remaining.shift()];
+  while (remaining.length) {
+    const prev = result.at(-1);
+    let bestIndex = 0;
+    let bestPenalty = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      let penalty = i * 0.15;
+      if (cand.id === prev.id) penalty += 10;
+      if (cand.regionMask && cand.regionMask === prev.regionMask) penalty += 2.5;
+      else if (cand.regionMask & prev.regionMask) penalty += 0.8;
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        bestIndex = i;
+      }
+    }
+    result.push(...remaining.splice(bestIndex, 1));
+  }
+  return result;
+}
+
+function orderMainUnits(units) {
+  const uprightUnits = units.filter(unit => unit.isUpright);
+  const floorUnits = units.filter(unit => !unit.isUpright);
+  return [...orderBlockUnits(uprightUnits, true), ...orderBlockUnits(floorUnits, false)];
+}
+
 export function generate(options, settings, random = Math.random) {
   const selected = selectedTrainingTypes(options);
   if (!selected.length) return null;
-  const pool = catalog.filter(item => allowed(item, options, settings));
+  const s = effectiveSettings(options, settings);
+  const goalKey = selectedGoal(options);
+  const goalSpec = goalKey ? goals[goalKey] : null;
+  const pool = catalog.filter(item => allowed(item, options, s));
   const warm = pool.filter(item => item.type === 'warm');
   const cool = pool.filter(item => item.type === 'cool');
   const main = pool.filter(item => isMainType(item.type) && selected.includes(item.type));
@@ -196,89 +521,280 @@ export function generate(options, settings, random = Math.random) {
 
   const seconds = options.minutes * 60;
   const byId = (items, key) => Object.fromEntries(items.map(item=>[item.id,
-    phasePlan(key==='warm' ? warm : cool,item.pose,key,options.minutes,item)]));
+    phasePlan(key==='warm' ? warm : cool,item.pose,key,options.minutes,item,goalKey)]));
   const openings = byId(main,'warm');
   const closings = byId(main,'cool');
   const warmTimes = Object.fromEntries(main.map(item=>[item.id,estimate(openings[item.id])]));
   const coolTimes = Object.fromEntries(main.map(item=>[item.id,estimate(closings[item.id])+10]));
   const extended = options.minutes >= 30;
   const maxRepeats = extended ? 3 : 2;
-  const maxRounds = extended ? Math.min(maxPlanRows,main.length*maxRepeats) : 16;
-  const moves = main.map((item,index)=> {
-    const row = dose(item,settings);
-    return {
-      item,index,row,priority:random(),time:scheduledEffort(row)+row.rest,
-      opening:openings[item.id],closing:closings[item.id],
-      warmTime:warmTimes[item.id],coolTime:coolTimes[item.id]
-    };
-  });
+  const moves = buildMoveUnits(main, options, s, openings, closings, warmTimes, coolTimes, random);
+  if (!moves.length) return null;
+  const maxRounds = extended ? Math.min(maxPlanRows, moves.length * maxRepeats) : 16;
 
-  function compare(a,b) {
+  const targetRatios = goalSpec?.ratios
+    ? Object.fromEntries(selected.map(type => [type, goalSpec.ratios[type] ?? (1 / selected.length)]))
+    : Object.fromEntries(selected.map(type => [type, 1 / selected.length]));
+  const ratioTotal = Object.values(targetRatios).reduce((a,b) => a + b, 0) || 1;
+  for (const key of Object.keys(targetRatios)) targetRatios[key] /= ratioTotal;
+
+  const focusRegions = goalSpec?.focusRegions ?? null;
+  const wantBalanceRegions = !focusRegions && selected.length > 0;
+  const usableAlignedGearMask = moves.reduce((mask, move) => move.gearAligned ? (mask | move.gearMask) : mask, 0);
+  const usableAnyGearMask = moves.reduce((mask, move) => mask | move.gearMask, 0);
+
+  const bitCount = mask => {
+    let n = 0;
+    let x = mask;
+    while (x) { n += x & 1; x >>= 1; }
+    return n;
+  };
+
+  function scoreQuality(c) {
+    const n = Math.max(1, c.rowCount);
+    const u = Math.max(1, c.unitCount);
+    let score = 0;
+
+    // 1. Goal & regional focus / whole-body balance
+    if (focusRegions) {
+      score += (c.focusSum / n) * 4.5;
+      if (focusRegions.length > 1) {
+        const covered = focusRegions.filter(key => c.regionCounts[regionKeys.indexOf(key)] > 0).length;
+        score += covered * 1.4;
+      }
+    } else if (wantBalanceRegions) {
+      const covered = c.regionCounts.filter(count => count > 0).length;
+      const maxR = Math.max(...c.regionCounts);
+      const minR = Math.min(...c.regionCounts);
+      score += covered * 2.1 - ((maxR - minR) / n) * 2.8;
+    }
+
+    // 2. Type ratio adherence
+    if (selected.length > 1) {
+      let l1 = 0;
+      for (const type of selected) {
+        l1 += Math.abs((c.typeCounts[type] / n) - targetRatios[type]);
+      }
+      score += (1 - l1 / 2) * 5.2;
+    }
+
+    // 3. Level suitability
+    score += (c.levelFitSum / n) * 3.2;
+
+    // 4. Active equipment utilization
+    if (usableAnyGearMask) {
+      const alignedCount = bitCount(c.gearMask & usableAlignedGearMask);
+      const otherCount = bitCount(c.gearMask & ~usableAlignedGearMask);
+      score += alignedCount * 6.2 + otherCount * 2.0;
+      const cap = Math.max(bitCount(usableAnyGearMask), Math.ceil(n * 0.25));
+      score += Math.min(c.gearRowCount, cap) * 0.7;
+    }
+
+    // 5. Variety, flow, goal bonus, posture economy, and deterministic randomness
+    score += (c.distinct / u) * 3.6;
+    score += (c.goalBonusSum / n) * 1.6;
+    score -= (c.repeatPenalty / u) * 1.4;
+    score -= c.floorChanges * 0.65 + c.poseChanges * 0.22;
+    score += (c.preference / u) * 1.5;
+    return score;
+  }
+
+  function compareRound(a, b) {
     return b.typeCount - a.typeCount
-      || b.length - a.length
+      || b.quality - a.quality
       || b.distinct - a.distinct
       || a.floorChanges - b.floorChanges
       || a.poseChanges - b.poseChanges
-      || (extended ? b.total - a.total : 0)
+      || b.total - a.total
       || b.preference - a.preference;
   }
 
-  function compareFinished(a,b) {
-    if (!extended) return compare(a,b);
-    return b.typeCount-a.typeCount || b.total-a.total || compare(a,b);
+  function compareFinished(a, b) {
+    if (b.typeCount !== a.typeCount) return b.typeCount - a.typeCount;
+    const aFit = seconds - a.total <= 75;
+    const bFit = seconds - b.total <= 75;
+    if (aFit !== bFit) return Number(bFit) - Number(aFit);
+    if (!aFit && !bFit) {
+      if (Math.abs(b.total - a.total) > 30) return b.total - a.total;
+      return b.quality - a.quality || b.total - a.total;
+    }
+    if (extended) {
+      const aDeep = a.rowCount > 16;
+      const bDeep = b.rowCount > 16;
+      if (aDeep !== bDeep) return Number(bDeep) - Number(aDeep);
+    }
+    return b.quality - a.quality || b.total - a.total;
   }
 
-  let beam = [{rows:[], counts:new Uint8Array(moves.length), distinct:0, types:0, typeCount:0, time:0,
-    floorChanges:0, poseChanges:0, preference:0}];
+  let beam = [{
+    units: [], counts: new Uint8Array(moves.length), rowCount: 0, unitCount: 0, distinct: 0,
+    types: 0, typeCount: 0, typeCounts: {strength:0, stretch:0, cardio:0},
+    regionCounts: [0, 0, 0], gearMask: 0, gearRowCount: 0,
+    focusSum: 0, levelFitSum: 0, goalBonusSum: 0, repeatPenalty: 0,
+    time: 0, total: 0, floorChanges: 0, poseChanges: 0, preference: 0, quality: -Infinity
+  }];
   let best = null;
+
   for (let round = 0; round < maxRounds && beam.length; round++) {
     const expanded = [];
     for (const candidate of beam) {
       for (const move of moves) {
-        const {item,index,closing,coolTime} = move;
-        const repetitions = candidate.counts[index];
-        if (repetitions>=maxRepeats) continue;
+        const repetitions = candidate.counts[move.index];
+        if (repetitions >= maxRepeats) continue;
         const first = candidate.first ?? move;
-        const {opening,warmTime} = first;
-        const time = candidate.time+move.time;
-        const total = time+warmTime+coolTime;
-        const length = candidate.rows.length+1;
-        if (!opening.length || !closing.length || total>seconds || length+opening.length+closing.length>maxPlanRows) continue;
-        const lastPose = candidate.lastPose ?? item.pose;
-        const standingFloorChanges = candidate.floorChanges+floorChange(lastPose,item.pose);
+        const {opening, warmTime} = first;
+        const {closing, coolTime} = move;
+        const time = candidate.time + move.time;
+        const total = time + warmTime + coolTime;
+        const rowCount = candidate.rowCount + move.rowCount;
+        if (!opening.length || !closing.length || total > seconds || rowCount + opening.length + closing.length > maxPlanRows) continue;
+        const lastPose = candidate.lastPose ?? move.pose;
+        const standingFloorChanges = candidate.floorChanges + floorChange(lastPose, move.pose);
         if (standingFloorChanges > 1) continue;
-        expanded.push({
-          parent:candidate,move,first,lastPose:item.pose,length,
-          distinct:candidate.distinct+Number(repetitions===0),
-          types:candidate.types|mainTypeBits[item.type],
-          typeCount:candidate.typeCount+Number(!(candidate.types & mainTypeBits[item.type])),
-          time,total,opening,closing,
-          floorChanges:standingFloorChanges,
-          poseChanges:candidate.poseChanges + Number(lastPose !== item.pose),
-          preference:candidate.preference+move.priority
-        });
+
+        const nextTypeCounts = {...candidate.typeCounts};
+        nextTypeCounts[move.type] += move.rowCount;
+        const nextRegionCounts = [...candidate.regionCounts];
+        for (const r of move.regionList) nextRegionCounts[regionKeys.indexOf(r)] += move.rowCount;
+        let stepRepeat = 0;
+        if (candidate.lastUnitId === move.id) stepRepeat += 3.0;
+        else if (candidate.lastRegionMask && move.regionMask && candidate.lastRegionMask === move.regionMask) stepRepeat += 0.9;
+
+        const next = {
+          parent: candidate,
+          move,
+          first,
+          lastPose: move.pose,
+          lastUnitId: move.id,
+          lastRegionMask: move.regionMask,
+          rowCount,
+          unitCount: candidate.unitCount + 1,
+          distinct: candidate.distinct + Number(repetitions === 0),
+          types: candidate.types | move.typeBit,
+          typeCount: candidate.typeCount + Number(!(candidate.types & move.typeBit)),
+          typeCounts: nextTypeCounts,
+          regionCounts: nextRegionCounts,
+          gearMask: candidate.gearMask | move.gearMask,
+          gearRowCount: candidate.gearRowCount + (move.hasGear ? move.rowCount : 0),
+          focusSum: candidate.focusSum + move.focusFit * move.rowCount,
+          levelFitSum: candidate.levelFitSum + move.levelFit * move.rowCount,
+          goalBonusSum: candidate.goalBonusSum + move.goalBonus * move.rowCount,
+          repeatPenalty: candidate.repeatPenalty + stepRepeat,
+          time,
+          total,
+          opening,
+          closing,
+          floorChanges: standingFloorChanges,
+          poseChanges: candidate.poseChanges + Number(lastPose !== move.pose),
+          preference: candidate.preference + move.priority
+        };
+        next.quality = scoreQuality(next);
+        expanded.push(next);
       }
     }
-    expanded.sort(compare);
-    // Build full row lists only for the candidates that survive this round.
-    beam = expanded.slice(0,comparisonBeamSize).map(({parent,move,...score})=> {
+    if (!expanded.length) break;
+    expanded.sort(compareRound);
+    beam = expanded.slice(0, comparisonBeamSize).map(({parent, move, ...state}) => {
       const counts = parent.counts.slice();
       counts[move.index]++;
-      return {...score,counts,rows:[...parent.rows,move.row]};
+      return {...state, counts, units: [...parent.units, move]};
     });
     for (const candidate of beam) {
-      if (!best || compareFinished(candidate,best)<0) best = candidate;
+      if (!best || compareFinished(candidate, best) < 0) best = candidate;
     }
   }
   if (!best) return null;
 
-  const {opening,closing} = best;
-  const spareSeconds = seconds-best.total;
-  const spareRows = maxPlanRows-best.rows.length-opening.length-closing.length;
-  const mixedOpening = mixPhase(opening,warm,'warm',options.minutes,spareSeconds,spareRows);
-  const mixedClosing = mixPhase(closing,cool,'cool',options.minutes,
-    spareSeconds+estimate(opening)-estimate(mixedOpening),spareRows+opening.length-mixedOpening.length);
-  return arrangePhasePostures([...mixedOpening,...best.rows.map(row=>({...row})),...mixedClosing]);
+  const orderedUnits = orderMainUnits(best.units);
+  const orderedMainRows = orderedUnits.flatMap(unit => unit.rows.map(row => ({...row})));
+  const firstMain = orderedUnits[0].item;
+  const lastMain = orderedUnits.at(-1).items.at(-1);
+  let opening = openings[firstMain.id]?.length ? openings[firstMain.id] : best.opening;
+  let closing = closings[lastMain.id]?.length ? closings[lastMain.id] : best.closing;
+  if (estimate(opening) + best.time + estimate(closing) + 10 > seconds
+      || opening.length + orderedMainRows.length + closing.length > maxPlanRows) {
+    opening = best.opening;
+    closing = best.closing;
+  }
+
+  const baseTotal = estimate(opening) + best.time + estimate(closing) + 10;
+  const spareSeconds = Math.max(0, seconds - baseTotal);
+  const spareRows = Math.max(0, maxPlanRows - orderedMainRows.length - opening.length - closing.length);
+  const mixedOpening = mixPhase(opening, warm, 'warm', options.minutes, spareSeconds, spareRows);
+  const mixedClosing = mixPhase(closing, cool, 'cool', options.minutes,
+    spareSeconds + estimate(opening) - estimate(mixedOpening),
+    spareRows + opening.length - mixedOpening.length);
+  return arrangePhasePostures([...mixedOpening, ...orderedMainRows, ...mixedClosing]);
+}
+
+export function summarizePlan(rows, options, settings) {
+  const s = effectiveSettings(options, settings);
+  const selected = selectedTrainingTypes(options);
+  const goalKey = selectedGoal(options);
+  const main = rows.filter(row => isMainType(exercises[row.id].type));
+  const regionCounts = {upper:0, core:0, lower:0};
+  const levelCounts = [0, 0, 0];
+  const typeCounts = {strength:0, stretch:0, cardio:0};
+  const usedGearSet = new Set();
+  let mainGearRows = 0;
+
+  for (const row of main) {
+    const item = exercises[row.id];
+    typeCounts[item.type]++;
+    levelCounts[item.level]++;
+    for (const r of exerciseRegions(item)) regionCounts[r]++;
+    if (item.gear.length) {
+      mainGearRows++;
+      for (const g of item.gear) usedGearSet.add(g);
+    }
+  }
+  const regionTotal = Object.values(regionCounts).reduce((a,b) => a + b, 0) || 1;
+  const regionPercents = Object.fromEntries(regionKeys.map(key => [key, Math.round(regionCounts[key] / regionTotal * 100)]));
+
+  const usedGear = s.gear.filter(g => usedGearSet.has(g));
+  const unusedGear = [];
+  for (const g of s.gear) {
+    if (usedGearSet.has(g)) continue;
+    const allForGear = catalog.filter(item => Object.hasOwn(curatedSource, item.id)
+      && isMainType(item.type) && item.gear.includes(g));
+    const typeMatched = allForGear.filter(item => selected.includes(item.type));
+    const poseMatched = typeMatched.filter(item => (item.requiredPoses ?? [item.pose]).every(pose => options.poses.includes(pose)));
+    const levelMatched = poseMatched.filter(item => item.level <= s.level);
+    const eligible = levelMatched.filter(item => allowed(item, options, s));
+
+    if (!typeMatched.length) {
+      unusedGear.push({gear:g, reason:'type', message:`「${gear[g]}」を使う種目は現在の目的の対象外です。`});
+    } else if (!poseMatched.length) {
+      const neededPoses = [...new Set(typeMatched.flatMap(item => item.requiredPoses ?? [item.pose]))]
+        .filter(pose => !options.poses.includes(pose));
+      unusedGear.push({gear:g, reason:'pose', neededPoses,
+        message:`「${gear[g]}」は「${neededPoses.map(p => poses[p]).join('・')}」を選ぶと組み込めます。`});
+    } else if (!levelMatched.length) {
+      const minLevel = Math.min(...poseMatched.map(item => item.level));
+      unusedGear.push({gear:g, reason:'level', minLevel,
+        message:`「${gear[g]}」の種目は負荷を上げると組み込めます。`});
+    } else if (!eligible.length) {
+      unusedGear.push({gear:g, reason:'restricted',
+        message:`「${gear[g]}」の種目は避ける部位・除外・ジャンプ設定により対象外です。`});
+    } else {
+      unusedGear.push({gear:g, reason:'fit',
+        message:`「${gear[g]}」の種目は時間配分の都合で今回は見送られました。`});
+    }
+  }
+
+  return {
+    goal: goalKey,
+    level: s.level,
+    selectedGear: [...s.gear],
+    usedGear,
+    unusedGear,
+    mainTotalRows: main.length,
+    mainGearRows,
+    regions: regionCounts,
+    regionPercents,
+    levels: levelCounts,
+    types: typeCounts
+  };
 }
 
 export const menuMinutes = [10,15,20,30,40];
@@ -288,6 +804,7 @@ function mainTypes(rows) {
 }
 
 export function explainPlan(options, settings, rows) {
+  const s = effectiveSettings(options, settings);
   const time = rows ? estimate(rows) : 0;
   const selected = selectedTrainingTypes(options);
   const gap = options.minutes*60-time;
@@ -296,7 +813,7 @@ export function explainPlan(options, settings, rows) {
   const missing = selected.filter(type=>!types.has(type));
   if (rows && gap<=75 && !missing.length) return null;
 
-  const eligible = catalog.filter(item=>allowed(item,options,settings));
+  const eligible = catalog.filter(item=>allowed(item,options,s));
   const eligibleMain = eligible.filter(item=>isMainType(item.type) && selected.includes(item.type));
   const eligibleTypes = new Set(eligibleMain.map(item=>item.type));
   const reason = !options.poses.length ? 'poses'
@@ -309,7 +826,7 @@ export function explainPlan(options, settings, rows) {
   const suggestions = [];
   const tryOption = (change, kind, value) => {
     const next = {...options,...change};
-    const candidate = generate(next,settings,()=>0);
+    const candidate = generate(next,s,()=>0);
     if (!candidate) return;
     const duration = estimate(candidate);
     const nextTypes = mainTypes(candidate);
@@ -336,7 +853,7 @@ export function explainPlan(options, settings, rows) {
   }
   if (!rows && options.poses.length) {
     for (const type of Object.keys(mainTypeBits)) {
-      if (selected.length!==1 || selected[0]!==type) tryOption({types:[type]},'type',type);
+      if (selected.length!==1 || selected[0]!==type) tryOption({goal:'custom',types:[type]},'type',type);
     }
   }
   suggestions.sort((a,b)=>Number(b.addsType)-Number(a.addsType)
@@ -346,14 +863,19 @@ export function explainPlan(options, settings, rows) {
 }
 
 export function alternatives(rows, index, options, settings) {
+  const s = effectiveSettings(options, settings);
   const current = exercises[rows[index].id];
   const selected = selectedTrainingTypes(options);
-  const candidates = catalog.filter(item => item.id !== current.id && allowed(item, options, settings)
+  const goalKey = selectedGoal(options);
+  const focusSet = goalKey && goals[goalKey].focusRegions ? new Set(goals[goalKey].focusRegions) : null;
+  const candidates = catalog.filter(item => item.id !== current.id && allowed(item, options, s)
     && (item.type === current.type || (selected.includes(item.type) && selected.includes(current.type))))
     .filter(item => !['warm','cool'].includes(current.type)
       || (Boolean(current.held)===Boolean(item.held) && !rows.some(row=>row.id===item.id)));
+  const rank = item => Number(item.pose === current.pose) * 4
+    + (isMainType(item.type) ? levelFitScore(item, s.level) + focusFitScore(exerciseRegions(item), focusSet) + (item.gear.length ? 1.2 : 0) : 0);
   return candidates.map(item => {
-    const row = dose(item, settings);
+    const row = dose(item, s, options);
     if (['warm','cool'].includes(current.type)) {
       if (item.held) row.seconds = (options.minutes>=20 ? 20 : 15) * (item.sides ? 2 : 1);
       else row.seconds = Math.min(item.pose==='all4' ? 35 : 90,rows[index].seconds);
@@ -362,7 +884,7 @@ export function alternatives(rows, index, options, settings) {
     }
     return row;
   }).filter(row => estimate(rows.with(index,row)) <= options.minutes * 60)
-    .sort((a,b) => Number(exercises[b.id].pose === current.pose) - Number(exercises[a.id].pose === current.pose));
+    .sort((a,b) => rank(exercises[b.id]) - rank(exercises[a.id]));
 }
 
 function uniqueKeys(list, table) {
@@ -410,17 +932,30 @@ export function validate(data) {
       || !order.includes(1) || order.some((phase,index)=>index>0 && phase<order[index-1])) {
       throw new Error('保存メニューの並び順が不正です。');
     }
-    const {purpose,types,minutes,noJump} = entry.options;
-    const selection = types===undefined ? {purpose} : {types:uniqueKeys(types,mainTypeBits)};
-    if (types===undefined ? typeof purpose!=='string' || !Object.hasOwn(purposes,purpose) : !selection.types.length) {
+    const {goal,purpose,types,minutes,noJump,level,gear:optionGear} = entry.options;
+    if (goal!==undefined && (typeof goal!=='string' || !Object.hasOwn(goals,goal))) {
+      throw new Error('保存メニューの目的が不正です。');
+    }
+    if (level!==undefined && !numberBetween(level,0,2)) {
+      throw new Error('保存メニューの負荷設定が不正です。');
+    }
+    const cleanGear = optionGear===undefined ? undefined : uniqueKeys(optionGear,gear);
+    const selection = types===undefined
+      ? (purpose===undefined ? (goal && goals[goal].types ? {} : null) : {purpose})
+      : {types:uniqueKeys(types,mainTypeBits)};
+    if (!selection || (selection.purpose!==undefined && (typeof purpose!=='string' || !Object.hasOwn(purposes,purpose)))
+      || (selection.types!==undefined && !selection.types.length)) {
       throw new Error('保存メニューの運動の種類が不正です。');
     }
     if (noJump!==undefined && typeof noJump!=='boolean') {
       throw new Error('保存メニューのジャンプ設定が不正です。');
     }
     return {id:entry.id, name:entry.name, options:{
+      ...(goal===undefined ? {} : {goal}),
       ...selection, minutes, poses:uniqueKeys(entry.options.poses,poses),
-      ...(noJump===undefined ? {} : {noJump})
+      ...(noJump===undefined ? {} : {noJump}),
+      ...(level===undefined ? {} : {level}),
+      ...(cleanGear===undefined ? {} : {gear:cleanGear})
     }, rows};
   });
   const history = data.history.map(entry => {

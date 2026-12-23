@@ -42,7 +42,13 @@ details.plan-editor { padding-block:6px }
 .plan-constraints > .stack { padding:5px 0 15px }
 .chips.time-choices { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)) }
 .time-choices .choice span { justify-content:center; width:100%; padding-inline:3px }
-.plan-overview h2 { margin-bottom:4px }
+.chips.level-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+.level-choices .choice span { justify-content:center; width:100% }
+.field-hint { margin-top:6px; font-size:.8rem; line-height:1.45 }
+.plan-overview h2 { margin-bottom:6px }
+.plan-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px }
+.badge.subtle-badge { background:var(--bg); color:var(--muted); border:1px solid var(--line) }
+.gear-tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:99px; font-size:.7rem; font-weight:720; color:#174c50; background:#e5f3f2; vertical-align:middle }
 .plan-time { color:var(--purple); font-size:clamp(2rem,6vw,3.6rem); font-weight:820; letter-spacing:-.045em; font-variant-numeric:tabular-nums; line-height:1.15 }
 .plan-time span { font-size:.45em; letter-spacing:0 }
 .subtle { color:var(--muted); font-size:.85rem }
@@ -165,6 +171,21 @@ dialog .stack { gap:9px }
 .phase-totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:12px 0 6px }
 .phase-totals dt { font-size:.75rem; color:var(--muted); overflow-wrap:anywhere }
 .phase-totals dd { margin:4px 0 0; font-size:1.1rem; font-weight:780; font-variant-numeric:tabular-nums }
+.plan-insights { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:14px 18px; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); align-items:start }
+.insight-label { font-size:.76rem; font-weight:740; color:var(--muted); margin-bottom:6px }
+.region-bars { display:grid; gap:6px }
+.region-bar-row { display:grid; grid-template-columns:3.4em minmax(0,1fr) 2.8em; gap:8px; align-items:center; font-size:.79rem }
+.region-track { display:block; height:7px; border-radius:99px; background:var(--bg); overflow:hidden }
+.region-fill { display:block; height:100%; border-radius:99px }
+.region-upper { background:#512c91 }
+.region-core { background:#22706b }
+.region-lower { background:#ad5b38 }
+.region-pct { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; font-weight:680 }
+.insight-meta { display:grid; gap:8px; margin:0 }
+.insight-meta dt { font-size:.75rem; color:var(--muted) }
+.insight-meta dd { margin:2px 0 0; font-size:.86rem; font-weight:720; overflow-wrap:anywhere }
+.plan-gear-note { margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--line); display:grid; gap:8px }
+.plan-gear-note .btn.small { white-space:normal; text-align:left }
 .library-filters { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px 16px; align-items:end; padding:16px }
 .library-filters .stack { min-width:0; gap:5px; font-size:.9rem; font-weight:700 }
 .library-filters input[type=search],.library-filters select { min-height:44px }
@@ -215,7 +236,7 @@ dialog:has(.preview-head) { padding-top:0 }
   .top nav a { padding:6px 2px }
   main { margin-top:20px }
   .panel { padding:16px }
-  .plan-layout.has-plan,.guide-grid { grid-template-columns:1fr }
+  .plan-layout.has-plan,.guide-grid,.plan-insights { grid-template-columns:1fr }
   .guide-grid { grid-template-areas:"status" "diagram" "copy"; grid-template-rows:auto; gap:12px }
   .guide-grid .diagram canvas { max-height:260px }
   .guide-action-row:first-child > .primary { min-width:0; flex:1 }

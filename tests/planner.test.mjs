@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {catalog, exercises, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=17';
-import {curatedSource, evidence, intensity, references} from '../evidence.js?v=17';
-import {allowed, alternatives, arrangePhasePostures, defaultSettings, estimate, floorChanges, generate, validate, explainPlan, setLabels} from '../planner.js?v=23';
+import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=19';
+import {curatedSource, evidence, intensity, references} from '../evidence.js?v=18';
+import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=26';
 
 const defaultOptions = {purpose:'stretch', minutes:15, poses:Object.keys(poses)};
 const withinPhaseChanges = rows=>floorChanges(rows,{includePhaseBoundaries:false});
@@ -551,4 +551,104 @@ test('the foot guides distinguish sole, heel and toe contact on the floor and th
   assert.equal(bent.rf[1],extended.rf[1]);
   assert.ok(extended.rf[0]>bent.rf[0]);
   assert.deepEqual(bent.lf,extended.lf);
+});
+
+test('concrete goals steer region balance, training mix, and dose pacing', () => {
+  const allPoses = Object.keys(poses);
+  const seeded = (seed = 1) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const settings = {...defaultSettings, level:1, gear:['wall','step','band','chair']};
+
+  const balance = generate({goal:'balance', minutes:20, poses:allPoses, noJump:true}, settings, seeded(7));
+  const balanceInfo = summarizePlan(balance, {goal:'balance', minutes:20, poses:allPoses, noJump:true}, settings);
+  assert.ok(balanceInfo.types.strength >= 4 && balanceInfo.types.stretch >= 2);
+  assert.ok(balanceInfo.regions.upper > 0 && balanceInfo.regions.core > 0 && balanceInfo.regions.lower > 0);
+
+  const upper = generate({goal:'upper', minutes:15, poses:allPoses, noJump:true}, settings, seeded(11));
+  const upperInfo = summarizePlan(upper, {goal:'upper', minutes:15, poses:allPoses, noJump:true}, settings);
+  assert.ok(upperInfo.regionPercents.upper + upperInfo.regionPercents.core >= 80);
+
+  const lower = generate({goal:'lower', minutes:15, poses:allPoses, noJump:true}, settings, seeded(13));
+  const lowerInfo = summarizePlan(lower, {goal:'lower', minutes:15, poses:allPoses, noJump:true}, settings);
+  assert.ok(lowerInfo.regionPercents.lower >= 75);
+
+  const burn = generate({goal:'burn', minutes:15, poses:allPoses, noJump:true}, settings, seeded(17));
+  const burnInfo = summarizePlan(burn, {goal:'burn', minutes:15, poses:allPoses, noJump:true}, settings);
+  assert.ok(burnInfo.types.cardio >= 3 && burnInfo.types.strength >= 2);
+  assert.ok(dose(exercises.squat, settings, {goal:'burn'}).rest < dose(exercises.squat, settings, {goal:'balance'}).rest);
+
+  const recovery = generate({goal:'recovery', minutes:15, poses:allPoses, noJump:true}, settings, seeded(19));
+  const recoveryInfo = summarizePlan(recovery, {goal:'recovery', minutes:15, poses:allPoses, noJump:true}, settings);
+  assert.equal(recoveryInfo.types.strength, 0);
+  assert.equal(recoveryInfo.types.cardio, 0);
+  assert.ok(recoveryInfo.types.stretch >= 5);
+  assert.ok(dose(exercises['side-bend'], settings, {goal:'recovery'}).seconds > dose(exercises['side-bend'], settings, {goal:'balance'}).seconds);
+});
+
+test('load level shapes exercise difficulty distribution and rest pacing', () => {
+  const allPoses = Object.keys(poses);
+  const seeded = (seed = 3) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const avgLevel = rows => {
+    const main = rows.filter(row => ['strength','stretch','cardio'].includes(exercises[row.id].type));
+    return main.reduce((sum, row) => sum + exercises[row.id].level, 0) / main.length;
+  };
+
+  const opts = {goal:'balance', minutes:20, poses:allPoses, noJump:true};
+  const l0 = generate({...opts, level:0}, defaultSettings, seeded(5));
+  const l1 = generate({...opts, level:1}, defaultSettings, seeded(5));
+  const l2 = generate({...opts, level:2}, defaultSettings, seeded(5));
+
+  assert.equal(avgLevel(l0), 0);
+  assert.ok(avgLevel(l1) >= 0.6);
+  assert.ok(avgLevel(l2) > avgLevel(l1));
+  assert.ok(dose(exercises.squat, {...defaultSettings, level:2}).rest < dose(exercises.squat, {...defaultSettings, level:0}).rest);
+});
+
+test('selected equipment is actively incorporated and unused gear reasons are explained', () => {
+  const allPoses = Object.keys(poses);
+  const seeded = (seed = 21) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+  const allGearOpts = {goal:'balance', minutes:20, poses:allPoses, noJump:true, level:1, gear:['wall','step','band','chair']};
+  const allGearPlan = generate(allGearOpts, defaultSettings, seeded(23));
+  const allGearInfo = summarizePlan(allGearPlan, allGearOpts, defaultSettings);
+  assert.deepEqual(new Set(allGearInfo.usedGear), new Set(['wall','step','band','chair']));
+  assert.equal(allGearInfo.unusedGear.length, 0);
+
+  const bodyweightOpts = {goal:'balance', minutes:15, poses:allPoses, noJump:true, level:1, gear:[]};
+  const bodyweightPlan = generate(bodyweightOpts, defaultSettings, seeded(29));
+  assert.ok(bodyweightPlan.every(row => exercises[row.id].gear.length === 0));
+
+  const lowLevelStepOpts = {goal:'lower', minutes:15, poses:allPoses, noJump:true, level:0, gear:['step','band']};
+  const lowLevelStepPlan = generate(lowLevelStepOpts, defaultSettings, seeded(31));
+  const lowLevelInfo = summarizePlan(lowLevelStepPlan, lowLevelStepOpts, defaultSettings);
+  assert.deepEqual(lowLevelInfo.usedGear, ['band']);
+  assert.equal(lowLevelInfo.unusedGear.length, 1);
+  assert.equal(lowLevelInfo.unusedGear[0].gear, 'step');
+  assert.equal(lowLevelInfo.unusedGear[0].reason, 'level');
+  assert.equal(lowLevelInfo.unusedGear[0].minLevel, 1);
+
+  const standOnlyBandOpts = {goal:'lower', minutes:15, poses:['stand'], noJump:true, level:1, gear:['band']};
+  const standOnlyBandPlan = generate(standOnlyBandOpts, defaultSettings, seeded(37));
+  const standOnlyInfo = summarizePlan(standOnlyBandPlan, standOnlyBandOpts, defaultSettings);
+  assert.equal(standOnlyInfo.unusedGear[0].reason, 'pose');
+});
+
+test('left/right split exercises are always scheduled as complete pairs', () => {
+  const allPoses = Object.keys(poses);
+  let seed = 41;
+  const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (const goal of Object.keys(goals)) {
+    if (goal === 'custom') continue;
+    for (const level of [1, 2]) {
+      const options = {goal, minutes:20, poses:allPoses, noJump:false, level, gear:['wall','step','band','chair']};
+      const rows = generate(options, defaultSettings, rng);
+      assert.ok(rows, `${goal}:L${level}`);
+      const ids = rows.map(row => row.id);
+      for (const id of ids) {
+        const partner = sidePartner(id);
+        if (partner) {
+          assert.ok(ids.includes(partner), `Unpaired ${id} without ${partner} in ${goal}:L${level}`);
+        }
+      }
+    }
+  }
 });

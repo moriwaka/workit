@@ -11,6 +11,67 @@ export const purposes = { mixed: '筋力＋柔軟性', strength: '筋力', stret
 export const isMainType = type => ['strength','stretch','cardio'].includes(type);
 export const phases = { warm: 'ウォームアップ', main: 'メイントレーニング', cool: 'クールダウン' };
 export const levels = ['入門', '軽め', '標準'];
+export const levelGuides = [
+  'やさしい動き中心・休憩長め（筋トレ目安 4回〜）',
+  'ほどよい負荷でバランスよく（筋トレ目安 6回〜）',
+  '高負荷種目を優先・テンポよく（筋トレ目安 8回〜）'
+];
+export const regions = { upper: '上半身', core: '体幹', lower: '下半身' };
+export const regionZones = {
+  upper: ['shoulder', 'forearm', 'chest', 'upper'],
+  core: ['core'],
+  lower: ['hip', 'quad', 'ham', 'calf']
+};
+export const goals = {
+  balance: {
+    label: '全身バランス',
+    summary: '上半身・体幹・下半身の筋力と柔軟性をバランスよく',
+    types: ['strength', 'stretch'],
+    ratios: { strength: 0.68, stretch: 0.32 },
+    regions: ['upper', 'core', 'lower'],
+    focusRegions: null
+  },
+  upper: {
+    label: '上半身・体幹',
+    summary: '腕・肩・胸・背中・体幹を重点的に鍛えて整える',
+    types: ['strength', 'stretch'],
+    ratios: { strength: 0.78, stretch: 0.22 },
+    regions: ['upper', 'core'],
+    focusRegions: ['upper', 'core']
+  },
+  lower: {
+    label: '下半身強化',
+    summary: 'お尻・太もも・ふくらはぎを中心にしっかり鍛える',
+    types: ['strength', 'stretch'],
+    ratios: { strength: 0.78, stretch: 0.22 },
+    regions: ['lower'],
+    focusRegions: ['lower']
+  },
+  burn: {
+    label: '脂肪燃焼・息上げ',
+    summary: '有酸素と全身の筋力を組み合わせてテンポよく動く',
+    types: ['cardio', 'strength'],
+    ratios: { cardio: 0.6, strength: 0.4 },
+    regions: ['upper', 'core', 'lower'],
+    focusRegions: null
+  },
+  recovery: {
+    label: 'ほぐし・回復',
+    summary: '全身の柔軟性を高め、呼吸を整えながら体をほぐす',
+    types: ['stretch'],
+    ratios: { stretch: 1 },
+    regions: ['upper', 'core', 'lower'],
+    focusRegions: null
+  },
+  custom: {
+    label: '自分で選ぶ',
+    summary: '筋力・柔軟性・有酸素を自由に組み合わせる',
+    types: null,
+    ratios: null,
+    regions: ['upper', 'core', 'lower'],
+    focusRegions: null
+  }
+};
 
 // Corrections to the starting and ending joint positions for each movement.
 // The near side is highlighted. Bilateral instructions are in each exercise.

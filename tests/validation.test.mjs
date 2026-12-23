@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {defaultSettings, selectedTrainingTypes, validate} from '../planner.js?v=23';
+import {defaultSettings, selectedTrainingTypes, validate} from '../planner.js?v=26';
 
 const backup = () => ({version:1,settings:structuredClone(defaultSettings),
   saved:[{id:'menu',name:'メニュー',options:{purpose:'strength',minutes:10,poses:['stand']},
@@ -33,6 +33,10 @@ test('backups preserve multi-type selections and read the legacy mixed purpose',
   assert.deepEqual(validate(input),input);
   input.saved[0].options = {purpose:'mixed',minutes:10,poses:['stand']};
   assert.deepEqual(selectedTrainingTypes(validate(input).saved[0].options),['strength','stretch']);
+  input.saved[0].options = {goal:'lower',types:['strength','stretch'],minutes:10,poses:['stand'],level:1,gear:['wall','step']};
+  assert.deepEqual(validate(input),input);
+  input.saved[0].options = {goal:'burn',minutes:10,poses:['stand']};
+  assert.deepEqual(selectedTrainingTypes(validate(input).saved[0].options),['cardio','strength']);
 });
 
 const invalid = [
@@ -50,6 +54,9 @@ const invalid = [
   ['invalid menu id',data=>{data.saved[0].id='<script>'; }],
   ['blank menu name',data=>{data.saved[0].name=' ';}],
   ['unknown purpose',data=>{data.saved[0].options.purpose='unknown';}],
+  ['unknown goal',data=>{data.saved[0].options.goal='unknown';}],
+  ['invalid saved level',data=>{data.saved[0].options.level=5;}],
+  ['unknown saved gear',data=>{data.saved[0].options.gear=['dumbbell'];}],
   ['empty training types',data=>{data.saved[0].options.types=[];}],
   ['unknown training type',data=>{data.saved[0].options.types=['strength','warm'];}],
   ['unknown posture',data=>{data.saved[0].options.poses=['unknown'];}],

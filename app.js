@@ -1,9 +1,9 @@
-import {poses, gear, zones, phases, levels, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=18';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, menuMinutes, setLabels, sideSwitchSeconds, selectedTrainingTypes} from './planner.js?v=25';
+import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=19';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=26';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=25';
 import {Guide} from './guide.js?v=29';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
-import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=14';
+import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=15';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
 
 const app = document.querySelector('#app');
@@ -19,7 +19,8 @@ try {
 } catch { loadError = true; }
 const selectablePoses = Object.fromEntries(Object.entries(poses).filter(([pose]) =>
   catalog.some(item => item.pose === pose && Object.hasOwn(curatedSource,item.id))));
-let options = {types:['strength','stretch'], minutes:15, poses:Object.keys(selectablePoses), noJump:true};
+const goalChoices = Object.fromEntries(Object.entries(goals).map(([key,spec]) => [key, spec.label]));
+let options = {goal:'balance', types:['strength','stretch'], minutes:15, poses:Object.keys(selectablePoses), noJump:true};
 let plan = null;
 let planSettingsKey = '';
 let session = null;
@@ -27,6 +28,7 @@ let summary = null;
 let messageTimer;
 let failedOptions = null;
 let planSuggestions = [];
+let gearFixes = [];
 let libraryFilters = {...defaultLibraryFilters};
 let guideFullscreen = false;
 
@@ -40,6 +42,10 @@ const clock = sec => `${Math.floor(Math.max(0,sec)/60)}:${String(Math.max(0,sec)
 const humanTime = sec => sec>0 && sec<60 ? `${sec}秒` : `${Math.floor(sec/60)}分${sec%60 ? `${sec%60}秒` : ''}`;
 const formatDate = date => new Intl.DateTimeFormat('ja-JP',{dateStyle:'medium',timeStyle:'short'}).format(new Date(date));
 const trainingTypeLabel = settings => selectedTrainingTypes(settings).map(type=>trainingTypes[type]).join('＋');
+const planGoalLabel = opts => {
+  const goal = selectedGoal(opts);
+  return goal && goal !== 'custom' ? goals[goal].label : trainingTypeLabel(opts);
+};
 
 function snackbar(message, {keepOnNavigation = false} = {}) {
   notice.toggleAttribute('data-keep-on-navigation',keepOnNavigation);
@@ -162,22 +168,30 @@ function constraintsSummary() {
 
 function renderPlan({showRoutine = false} = {}) {
   planSuggestions = [];
+  gearFixes = [];
+  const activeGoal = selectedGoal(options) ?? 'custom';
+  const showCustomTypes = activeGoal === 'custom';
   const form = `<form id="plan-form" class="stack">
+    <fieldset><legend>目的</legend><div class="chips goal-choices">${choices(goalChoices,[activeGoal],'goal','radio')}</div>
+      <p class="subtle field-hint" id="goal-summary">${escape(goals[activeGoal].summary)}</p></fieldset>
+    <fieldset id="custom-types-field"${showCustomTypes ? '' : ' hidden'}><legend>運動の種類</legend><div class="chips">${choices(trainingTypes,selectedTrainingTypes(options),'type')}</div></fieldset>
+    <fieldset><legend>負荷</legend><div class="chips level-choices">${levels.map((item,i) => checkbox(i,item,data.settings.level===i,'plan-level','radio')).join('')}</div>
+      <p class="subtle field-hint" id="level-summary">${escape(levelGuides[data.settings.level])}</p></fieldset>
+    <fieldset><legend>使える道具</legend><div class="chips">${choices(gear,data.settings.gear,'plan-gear')}</div>
+      <p class="subtle field-hint">選んだ道具を使う種目を優先して組み込みます（未選択なら自重のみ）</p></fieldset>
     <fieldset><legend>使える時間</legend><div class="chips time-choices">${menuMinutes.map(n => checkbox(n,`${n}分`,options.minutes===n,'minutes','radio')).join('')}</div></fieldset>
-    <fieldset><legend>運動の種類</legend><div class="chips">${choices(trainingTypes,selectedTrainingTypes(options),'type')}</div></fieldset>
     <details class="plan-constraints">
-      <summary>姿勢・運動条件 <span class="subtle" id="pose-summary">${escape(constraintsSummary())}</span></summary>
+      <summary>姿勢・その他の条件 <span class="subtle" id="pose-summary">${escape(constraintsSummary())}</span></summary>
       <div class="stack">
         <fieldset><legend>今日できる姿勢</legend><div class="chips">${choices(selectablePoses,options.poses,'pose')}</div></fieldset>
         <div class="chips">${checkbox('yes','ジャンプなし',options.noJump,'noJump')}</div>
         <div class="subtle plan-settings">
-          <p>${levels[data.settings.level]} · 道具 ${data.settings.gear.map(key=>gear[key]).join('、') || 'なし'}</p>
-          ${data.settings.blocked.length ? `<p>負荷を避ける部位 ${data.settings.blocked.map(key=>zones[key]).join('、')}</p>` : ''}
-          <a href="#settings">ふだんの条件を変更</a>
+          ${data.settings.blocked.length ? `<p>負荷を避ける部位 ${data.settings.blocked.map(key=>zones[key]).join('、')}</p>` : '<p>負荷を避ける部位は設定されていません。</p>'}
+          <a href="#settings">避ける部位・音声・除外種目を変更</a>
         </div>
       </div>
     </details>
-    <button class="btn primary wide" type="submit">${plan ? 'メニューを作り直す' : 'メニューを作る'}</button>
+    <button class="btn primary wide" type="submit">${plan ? 'この条件で作り直す' : 'メニューを作る'}</button>
   </form>`;
   app.innerHTML = `<div class="plan-page">
     <header class="page-head"><h1>トレーニング</h1></header>
@@ -190,7 +204,10 @@ function renderPlan({showRoutine = false} = {}) {
 }
 
 function selectionSummary() {
-  return [`${options.minutes}分`,trainingTypeLabel(options)].filter(Boolean).join(' · ');
+  const gearSummary = data.settings.gear.length
+    ? data.settings.gear.map(key => gear[key]).join('・')
+    : '自重のみ';
+  return [planGoalLabel(options), levels[data.settings.level], `${options.minutes}分`, gearSummary].filter(Boolean).join(' · ');
 }
 
 function planResult(showRoutine = false) {
@@ -212,9 +229,12 @@ function generationSettings() {
 function planNeedsRefresh() {
   if (!plan) return false;
   const old = plan.options;
+  const oldGoal = selectedGoal(old) ?? 'custom';
+  const curGoal = selectedGoal(options) ?? 'custom';
   const oldTypes = selectedTrainingTypes(old);
   const types = selectedTrainingTypes(options);
-  return oldTypes.length!==types.length || oldTypes.some(type=>!types.includes(type)) || old.minutes!==options.minutes
+  return oldGoal!==curGoal
+    || oldTypes.length!==types.length || oldTypes.some(type=>!types.includes(type)) || old.minutes!==options.minutes
     || Boolean(old.noJump)!==Boolean(options.noJump)
     || old.poses.length!==options.poses.length || old.poses.some(pose=>!options.poses.includes(pose))
     || generationSettings()!==planSettingsKey;
@@ -229,24 +249,73 @@ function mainCount(rows) {
 }
 
 function planMarkup(showRoutine) {
+  gearFixes = [];
   const time = estimate(plan.rows);
   const labels = setLabels(plan.rows);
   const breakdown = workoutBreakdown(plan.rows);
+  const planInfo = summarizePlan(plan.rows, plan.options, data.settings);
   const previousResults = latestExerciseResults(data.history);
   const unavailable = validPlan() ? '' : 'disabled';
+  const levelMix = planInfo.levels
+    .map((count, level) => count ? `${levels[level]} ${count}` : '')
+    .filter(Boolean).join(' · ');
+  const usedGearText = planInfo.usedGear.length
+    ? planInfo.usedGear.map(key => gear[key]).join('・')
+    : '自重中心';
+  const regionItems = Object.entries(regions).map(([key, label]) => ({
+    key, label, percent: planInfo.regionPercents[key], count: planInfo.regions[key]
+  }));
+  const unusedNotice = !planNeedsRefresh() && planInfo.unusedGear.length
+    ? `<div class="plan-gear-note" role="region" aria-label="道具の活用状況">
+        <p class="subtle">${planInfo.unusedGear.map(item => escape(item.message)).join(' ')}</p>
+        ${(() => {
+          const actions = [];
+          for (const item of planInfo.unusedGear) {
+            if (item.reason === 'level' && item.minLevel !== undefined) {
+              const idx = gearFixes.push({kind:'level', level:item.minLevel}) - 1;
+              actions.push(button(`負荷を「${levels[item.minLevel]}」にして作り直す`, 'apply-gear-fix', 'small', idx));
+            } else if (item.reason === 'pose' && item.neededPoses?.length) {
+              const idx = gearFixes.push({kind:'pose', poses:item.neededPoses}) - 1;
+              actions.push(button(`「${item.neededPoses.map(p => poses[p]).join('・')}」を追加して作り直す`, 'apply-gear-fix', 'small', idx));
+            }
+          }
+          return actions.length ? `<div class="actions">${actions.join('')}</div>` : '';
+        })()}
+      </div>`
+    : '';
   return `<div class="plan-overview">
       <h2>${escape(plan.name)}</h2>
+      <div class="plan-tags" aria-label="メニューの特徴">
+        <span class="badge">負荷：${levels[planInfo.level]}</span>
+        <span class="badge">${planInfo.usedGear.length ? `道具：${escape(usedGearText)}` : '自重のみ'}</span>
+        ${Object.entries(planInfo.types).filter(([,count])=>count>0).map(([type,count])=>`<span class="badge subtle-badge">${trainingTypes[type]} ${count}</span>`).join('')}
+      </div>
       <p class="plan-time"><span>約</span> ${humanTime(time)}</p>
       <p class="subtle">休憩・左右の切り替えを含む目安</p>
     </div>
     ${planNotice()}
-    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('保存','save-dialog','','',`aria-label="メニューを保存" ${unavailable}`)}</div>
-    <section class="workout-overview" aria-label="メニューの時間配分">
+    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('別案を作る','regenerate','','',unavailable)}${button('保存','save-dialog','','',`aria-label="メニューを保存" ${unavailable}`)}</div>
+    <section class="workout-overview" aria-label="メニューの時間配分と構成">
       <div class="phase-strip" aria-hidden="true">${breakdown.map(block=>`<span class="phase-${block.phase}" style="flex:${block.percent}"></span>`).join('')}</div>
       <dl class="phase-totals">${breakdown.map(block=>`<div><dt>${block.phase==='main' ? '本編' : phases[block.phase]}</dt><dd>${humanTime(block.seconds)}</dd></div>`).join('')}</dl>
+      <div class="plan-insights">
+        <div class="region-balance">
+          <p class="insight-label">本編の部位バランス</p>
+          <div class="region-bars">${regionItems.map(item => `<div class="region-bar-row">
+            <span>${item.label}</span>
+            <span class="region-track" aria-hidden="true"><span class="region-fill region-${item.key}" style="width:${item.percent}%"></span></span>
+            <span class="region-pct">${item.percent}%</span>
+          </div>`).join('')}</div>
+        </div>
+        <dl class="insight-meta">
+          <div><dt>活用する道具</dt><dd>${escape(usedGearText)}</dd></div>
+          <div><dt>本編の強度内訳</dt><dd>${escape(levelMix || '—')}</dd></div>
+        </dl>
+      </div>
+      ${unusedNotice}
     </section>
     <details class="routine-details"${showRoutine ? ' open' : ''}>
-      <summary>種目と順番 <span class="subtle">本編 ${mainCount(plan.rows)}</span></summary>
+      <summary>種目と順番 <span class="subtle">本編 ${mainCount(plan.rows)}${planInfo.usedGear.length ? ` · ${escape(usedGearText)}使用` : ''}</span></summary>
       ${Object.entries(phases).map(([phase,label]) => `<section class="routine-section"><h3>${label}</h3>
       ${plan.rows.map((row,index) => {
         const item = exercises[row.id];
@@ -257,8 +326,10 @@ function planMarkup(showRoutine) {
         const previousLabel = previous
           ? `前回 ${statusLabels[previous.status]}${previous.rating ? ` · ${ratingLabels[previous.rating]}` : ''}（予定 ${duration(previous.row)}）`
           : '';
-        return `<div class="routine-row"><div><button type="button" class="move-name" data-action="preview" data-value="${row.id}" aria-haspopup="dialog">${escape(item.name)}${set}</button>
-          <div class="move-meta">${details(item)}${item.sides ? ` · 左右の切り替え ${sideSwitchSeconds}秒` : ''}${index ? ` · 前に休憩 ${row.rest}秒` : ''}</div>
+        const gearTags = item.gear.map(key => `<span class="gear-tag">${escape(gear[key])}</span>`).join('');
+        const levelTag = kind === 'main' ? ` · ${levels[item.level]}` : '';
+        return `<div class="routine-row"><div><button type="button" class="move-name" data-action="preview" data-value="${row.id}" aria-haspopup="dialog">${escape(item.name)}${set}</button>${gearTags}
+          <div class="move-meta">${libraryPoses[item.pose]}${levelTag}${item.sides ? ` · 左右の切り替え ${sideSwitchSeconds}秒` : ''}${index ? ` · 前に休憩 ${row.rest}秒` : ''}</div>
           ${previousLabel ? `<div class="move-meta">${previousLabel}</div>` : ''}</div>
           <span class="badge">${duration(row)}</span>${button('差し替え','replace','small',index, `aria-label="${escape(item.name)}${set}を差し替え"`)}</div>`;
       }).join('')}</section>`).join('')}
@@ -383,7 +454,7 @@ function renderSaved() {
   app.innerHTML = `<section class="page"><div class="page-head"><h1>保存メニュー</h1></div>
   <div class="stack">${data.saved.length ? data.saved.map(entry => `<article class="panel list-card saved-menu">
   <div><h2><button type="button" class="move-name" data-action="open-plan" data-value="${escape(entry.id)}">${escape(entry.name)}</button></h2>
-  <p class="subtle">約${humanTime(estimate(entry.rows))} · ${trainingTypeLabel(entry.options)} · ${mainCount(entry.rows)}</p></div>
+  <p class="subtle">約${humanTime(estimate(entry.rows))} · ${planGoalLabel(entry.options)} · ${mainCount(entry.rows)}</p></div>
   ${button('削除','delete-plan-dialog','small',entry.id,`aria-label="${escape(entry.name)}を削除"`)}</article>`).join('') : '<div class="empty"><p>作成したメニューを保存すると、ここからもう一度開けます。</p><a class="btn" href="#plan">メニュー作成へ</a></div>'}</div></section>`;
 }
 
@@ -737,7 +808,30 @@ app.addEventListener('change',async event => {
   }
   if (input.closest('#plan-form')) {
     const form = new FormData(input.form);
-    options = {types:form.getAll('type'), minutes:Number(form.get('minutes')), poses:form.getAll('pose'), noJump:form.has('noJump')};
+    const goal = form.get('goal') || 'custom';
+    const types = goal !== 'custom' && goals[goal]?.types ? [...goals[goal].types] : form.getAll('type');
+    options = {goal, types, minutes:Number(form.get('minutes')), poses:form.getAll('pose'), noJump:form.has('noJump')};
+    if (input.name === 'plan-level') {
+      data.settings.level = Number(form.get('plan-level'));
+      save();
+    } else if (input.name === 'plan-gear') {
+      data.settings.gear = form.getAll('plan-gear');
+      save();
+    }
+    const customField = document.querySelector('#custom-types-field');
+    if (customField) {
+      customField.hidden = goal !== 'custom';
+      if (input.name === 'goal' && goal === 'custom' && !form.getAll('type').length) {
+        options.types = ['strength','stretch'];
+        customField.querySelectorAll('input[name="type"]').forEach(box => {
+          box.checked = options.types.includes(box.value);
+        });
+      }
+    }
+    const goalSummary = document.querySelector('#goal-summary');
+    if (goalSummary && goals[goal]) goalSummary.textContent = goals[goal].summary;
+    const levelSummary = document.querySelector('#level-summary');
+    if (levelSummary) levelSummary.textContent = levelGuides[data.settings.level];
     failedOptions = null;
     planSuggestions = [];
     document.querySelector('#pose-summary').textContent = constraintsSummary();
@@ -748,6 +842,7 @@ app.addEventListener('change',async event => {
     result.hidden = !plan;
     result.classList.toggle('panel',Boolean(plan));
     result.innerHTML = planResult(showRoutine);
+    return;
   }
   if (input.id === 'import-file' && input.files[0]) {
     const file = input.files[0];
@@ -781,12 +876,12 @@ app.addEventListener('input',event => {
   if (event.target.name === 'volume') document.querySelector('#volume-label').textContent = event.target.value+'%';
 });
 
-function setGeneratedPlan(next,rows) {
+function setGeneratedPlan(next,rows,{showRoutine = false} = {}) {
   options = structuredClone(next);
   failedOptions = rows ? null : structuredClone(options);
-  plan = rows ? {name:trainingTypeLabel(options)+'メニュー',options:structuredClone(options),rows} : null;
+  plan = rows ? {name:planGoalLabel(options)+'メニュー',options:structuredClone(options),rows} : null;
   planSettingsKey = generationSettings();
-  renderPlan();
+  renderPlan({showRoutine});
   focusPlanResult();
 }
 
@@ -832,6 +927,27 @@ document.addEventListener('click',event => {
       break;
     case 'fullscreen': toggleFullscreen(); break;
     case 'close': dialog.close(); break;
+    case 'regenerate': {
+      const showRoutine = Boolean(app.querySelector('.routine-details')?.open);
+      const rows = generate(options, data.settings);
+      setGeneratedPlan(options, rows, {showRoutine});
+      break;
+    }
+    case 'apply-gear-fix': {
+      const fix = gearFixes[Number(value)];
+      if (!fix) break;
+      const showRoutine = Boolean(app.querySelector('.routine-details')?.open);
+      const next = structuredClone(options);
+      if (fix.kind === 'level') {
+        data.settings.level = fix.level;
+        save();
+      } else if (fix.kind === 'pose') {
+        next.poses = [...new Set([...next.poses, ...fix.poses.filter(p => Object.hasOwn(selectablePoses, p))])];
+      }
+      const rows = generate(next, data.settings);
+      setGeneratedPlan(next, rows, {showRoutine});
+      break;
+    }
     case 'apply-plan-suggestion': {
       const suggestion = planSuggestions[Number(value)];
       if (suggestion) {
@@ -878,7 +994,13 @@ document.addEventListener('click',event => {
       plan = structuredClone(entry);
       plan.rows = arrangePhasePostures(plan.rows);
       planSettingsKey = generationSettings();
-      options = {...plan.options,poses:plan.options.poses.filter(pose => Object.hasOwn(selectablePoses,pose))};
+      const restoredGoal = selectedGoal(plan.options) ?? 'custom';
+      options = {
+        ...plan.options,
+        goal: restoredGoal,
+        types: selectedTrainingTypes(plan.options),
+        poses: plan.options.poses.filter(pose => Object.hasOwn(selectablePoses,pose))
+      };
       failedOptions = null;
       go('plan');
       break;
