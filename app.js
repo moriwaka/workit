@@ -1,9 +1,9 @@
 import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=20';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=27';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=28';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=25';
-import {Guide} from './guide.js?v=30';
+import {Guide} from './guide.js?v=31';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
-import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=16';
+import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=17';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=3';
 
 const app = document.querySelector('#app');
@@ -390,7 +390,8 @@ function limitationNotice(request, rows) {
 }
 
 function validPlan() {
-  return plan && !planNeedsRefresh() && plan.rows.every(row=>allowed(exercises[row.id],plan.options,data.settings));
+  const runtimeConstraints = {poses:plan?.options.poses ?? [], noJump:plan?.options.noJump};
+  return plan && !planNeedsRefresh() && plan.rows.every(row=>allowed(exercises[row.id],runtimeConstraints,data.settings));
 }
 
 function renderLibrary() {
@@ -812,10 +813,19 @@ function startSession() {
 }
 
 function replaceDialog(index) {
-  const swaps = alternatives(plan.rows,index,{...plan.options,poses:options.poses},data.settings);
-  openDialog(`<h2>種目を差し替える</h2><div class="stack">
-    ${swaps.length ? swaps.map(row => `<div class="list-card"><div><strong>${escape(exercises[row.id].name)}</strong><p class="subtle">${details(exercises[row.id])} · ${duration(row)}</p></div>
-      <div>${button('この種目に変更','swap','small',`${index}:${row.id}`,`aria-label="${escape(exercises[row.id].name)}に変更"`)}</div></div>`).join('') : '<p>現在の姿勢・道具・負荷の条件に合う差し替え候補がありません。</p>'}</div>
+  const current = plan.rows[index];
+  const partnerId = sidePartner(current.id);
+  const isPaired = Boolean(partnerId && plan.rows.some((row, i) => i !== index && row.id === partnerId));
+  const swapOptions = {...plan.options, poses:options.poses};
+  delete swapOptions.level;
+  delete swapOptions.gear;
+  const swaps = alternatives(plan.rows,index,swapOptions,data.settings);
+  openDialog(`<h2>種目を差し替える</h2>${isPaired ? '<p class="subtle">左右の種目をセットで差し替えます。</p>' : ''}<div class="stack">
+    ${swaps.length ? swaps.map(row => {
+      const pairNote = sidePartner(row.id) ? '（左右セット）' : '';
+      return `<div class="list-card"><div><strong>${escape(exercises[row.id].name)}${pairNote}</strong><p class="subtle">${details(exercises[row.id])} · ${duration(row)}</p></div>
+      <div>${button('この種目に変更','swap','small',`${index}:${row.id}`,`aria-label="${escape(exercises[row.id].name)}${pairNote}に変更"`)}</div></div>`;
+    }).join('') : '<p>現在の姿勢・道具・負荷の条件に合う差し替え候補がありません。</p>'}</div>
     <div class="actions end">${button('閉じる','close')}</div>`);
 }
 
@@ -1021,8 +1031,11 @@ document.addEventListener('click',event => {
     case 'replace': replaceDialog(Number(value)); break;
     case 'swap': {
       const [index,id] = value.split(':');
-      const row = alternatives(plan.rows,Number(index),{...plan.options,poses:options.poses},s).find(row => row.id===id);
-      if (row) plan.rows = arrangePhasePostures(plan.rows.with(Number(index),row));
+      const swapOptions = {...plan.options, poses:options.poses};
+      delete swapOptions.level;
+      delete swapOptions.gear;
+      const row = alternatives(plan.rows,Number(index),swapOptions,s).find(row => row.id===id);
+      if (row) plan.rows = replaceRow(plan.rows,Number(index),row,swapOptions,s);
       dialog.close();
       renderPlan({showRoutine:true});
       (app.querySelector(`[data-action="preview"][data-value="${id}"]`) ?? app.querySelector('.routine-details summary'))?.focus();
@@ -1041,10 +1054,11 @@ document.addEventListener('click',event => {
       planSettingsKey = generationSettings();
       const restoredGoal = selectedGoal(plan.options) ?? 'custom';
       options = {
-        ...plan.options,
         goal: restoredGoal,
         types: selectedTrainingTypes(plan.options),
-        poses: plan.options.poses.filter(pose => Object.hasOwn(selectablePoses,pose))
+        minutes: plan.options.minutes,
+        poses: plan.options.poses.filter(pose => Object.hasOwn(selectablePoses,pose)),
+        ...(plan.options.noJump === undefined ? {} : {noJump: plan.options.noJump})
       };
       failedOptions = null;
       go('plan');

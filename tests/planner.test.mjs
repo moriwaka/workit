@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=20';
 import {curatedSource, evidence, intensity, references} from '../evidence.js?v=18';
-import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=27';
+import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, replaceRow, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=28';
 
 const defaultOptions = {purpose:'stretch', minutes:15, poses:Object.keys(poses)};
 const withinPhaseChanges = rows=>floorChanges(rows,{includePhaseBoundaries:false});
@@ -593,9 +593,9 @@ test('load level shapes exercise difficulty distribution and rest pacing', () =>
   };
 
   const opts = {goal:'balance', minutes:20, poses:allPoses, noJump:true};
-  const l0 = generate({...opts, level:0}, defaultSettings, seeded(5));
-  const l1 = generate({...opts, level:1}, defaultSettings, seeded(5));
-  const l2 = generate({...opts, level:2}, defaultSettings, seeded(5));
+  const l0 = generate(opts, {...defaultSettings, level:0}, seeded(5));
+  const l1 = generate(opts, {...defaultSettings, level:1}, seeded(5));
+  const l2 = generate(opts, {...defaultSettings, level:2}, seeded(5));
 
   assert.equal(avgLevel(l0), 0);
   assert.ok(avgLevel(l1) >= 0.6);
@@ -607,28 +607,32 @@ test('selected equipment is actively incorporated and unused gear reasons are ex
   const allPoses = Object.keys(poses);
   const seeded = (seed = 21) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 
-  const allGearOpts = {goal:'balance', minutes:20, poses:allPoses, noJump:true, level:1, gear:['wall','step','band','chair']};
-  const allGearPlan = generate(allGearOpts, defaultSettings, seeded(23));
-  const allGearInfo = summarizePlan(allGearPlan, allGearOpts, defaultSettings);
+  const allGearOpts = {goal:'balance', minutes:20, poses:allPoses, noJump:true};
+  const allGearSettings = {...defaultSettings, level:1, gear:['wall','step','band','chair']};
+  const allGearPlan = generate(allGearOpts, allGearSettings, seeded(23));
+  const allGearInfo = summarizePlan(allGearPlan, allGearOpts, allGearSettings);
   assert.deepEqual(new Set(allGearInfo.usedGear), new Set(['wall','step','band','chair']));
   assert.equal(allGearInfo.unusedGear.length, 0);
 
-  const bodyweightOpts = {goal:'balance', minutes:15, poses:allPoses, noJump:true, level:1, gear:[]};
-  const bodyweightPlan = generate(bodyweightOpts, defaultSettings, seeded(29));
+  const bodyweightOpts = {goal:'balance', minutes:15, poses:allPoses, noJump:true};
+  const bodyweightSettings = {...defaultSettings, level:1, gear:[]};
+  const bodyweightPlan = generate(bodyweightOpts, bodyweightSettings, seeded(29));
   assert.ok(bodyweightPlan.every(row => exercises[row.id].gear.length === 0));
 
-  const lowLevelStepOpts = {goal:'lower', minutes:15, poses:allPoses, noJump:true, level:0, gear:['step','band']};
-  const lowLevelStepPlan = generate(lowLevelStepOpts, defaultSettings, seeded(31));
-  const lowLevelInfo = summarizePlan(lowLevelStepPlan, lowLevelStepOpts, defaultSettings);
+  const lowLevelStepOpts = {goal:'lower', minutes:15, poses:allPoses, noJump:true};
+  const lowLevelStepSettings = {...defaultSettings, level:0, gear:['step','band']};
+  const lowLevelStepPlan = generate(lowLevelStepOpts, lowLevelStepSettings, seeded(31));
+  const lowLevelInfo = summarizePlan(lowLevelStepPlan, lowLevelStepOpts, lowLevelStepSettings);
   assert.deepEqual(lowLevelInfo.usedGear, ['band']);
   assert.equal(lowLevelInfo.unusedGear.length, 1);
   assert.equal(lowLevelInfo.unusedGear[0].gear, 'step');
   assert.equal(lowLevelInfo.unusedGear[0].reason, 'level');
   assert.equal(lowLevelInfo.unusedGear[0].minLevel, 1);
 
-  const standOnlyBandOpts = {goal:'lower', minutes:15, poses:['stand'], noJump:true, level:1, gear:['band']};
-  const standOnlyBandPlan = generate(standOnlyBandOpts, defaultSettings, seeded(37));
-  const standOnlyInfo = summarizePlan(standOnlyBandPlan, standOnlyBandOpts, defaultSettings);
+  const standOnlyBandOpts = {goal:'lower', minutes:15, poses:['stand'], noJump:true};
+  const standOnlyBandSettings = {...defaultSettings, level:1, gear:['band']};
+  const standOnlyBandPlan = generate(standOnlyBandOpts, standOnlyBandSettings, seeded(37));
+  const standOnlyInfo = summarizePlan(standOnlyBandPlan, standOnlyBandOpts, standOnlyBandSettings);
   assert.equal(standOnlyInfo.unusedGear[0].reason, 'pose');
 });
 
@@ -639,8 +643,9 @@ test('left/right split exercises are always scheduled as complete pairs', () => 
   for (const goal of Object.keys(goals)) {
     if (goal === 'custom') continue;
     for (const level of [1, 2]) {
-      const options = {goal, minutes:20, poses:allPoses, noJump:false, level, gear:['wall','step','band','chair']};
-      const rows = generate(options, defaultSettings, rng);
+      const options = {goal, minutes:20, poses:allPoses, noJump:false};
+      const settings = {...defaultSettings, level, gear:['wall','step','band','chair']};
+      const rows = generate(options, settings, rng);
       assert.ok(rows, `${goal}:L${level}`);
       const ids = rows.map(row => row.id);
       for (const id of ids) {
@@ -702,10 +707,11 @@ test('dose protects high-difficulty recovery rest, scales easy moves, and keeps 
   assert.ok(easyMoveAtL2.reps > hardStrength.reps);
 
   // Paired unilateral exercises keep second-side transition rest brief and never leak into single-row swaps
-  const options = {goal:'lower', minutes:20, poses:Object.keys(poses), noJump:true, level:2, gear:['wall','step']};
+  const options = {goal:'lower', minutes:20, poses:Object.keys(poses), noJump:true};
+  const pairSettings = {...defaultSettings, level:2, gear:['wall','step']};
   let seed = 1;
   const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const rows = generate(options, defaultSettings, rng);
+  const rows = generate(options, pairSettings, rng);
   let foundPair = false;
   for (let i = 0; i < rows.length - 1; i++) {
     if (sidePartner(rows[i].id) === rows[i + 1].id) {
@@ -717,6 +723,86 @@ test('dose protects high-difficulty recovery rest, scales easy moves, and keeps 
 
   const singleIndex = rows.findIndex(r => ['strength','stretch','cardio'].includes(exercises[r.id].type) && !sidePartner(r.id));
   assert.ok(singleIndex >= 0);
-  const swaps = alternatives(rows, singleIndex, options, highSettings);
+  const swaps = alternatives(rows, singleIndex, options, pairSettings);
   assert.ok(swaps.every(row => !sidePartner(row.id)));
+});
+
+test('excluding one side of a left/right pair omits both sides from generated menus', () => {
+  const options = {goal:'lower', minutes:20, poses:Object.keys(poses), noJump:true};
+  const settings = {...defaultSettings, level:1, gear:[], excluded:['hiit-left-split-squats', 'hiit-forward-lunge-right-leg']};
+  for (let seed = 1; seed <= 10; seed++) {
+    let s = seed;
+    const rng = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    const rows = generate(options, settings, rng);
+    assert.ok(rows);
+    const ids = rows.map(r => r.id);
+    assert.ok(!ids.includes('hiit-right-split-squats'));
+    assert.ok(!ids.includes('hiit-left-split-squats'));
+    assert.ok(!ids.includes('hiit-forward-lunge-left-leg'));
+    assert.ok(!ids.includes('hiit-forward-lunge-right-leg'));
+    for (const id of ids) {
+      const partner = sidePartner(id);
+      if (partner) assert.ok(ids.includes(partner));
+    }
+  }
+});
+
+test('menu-side level and gear options cannot override stricter current user settings', () => {
+  const strictSettings = {...defaultSettings, level:0, gear:[]};
+  const permissiveMenuOptions = {goal:'lower', minutes:15, poses:['stand'], noJump:true, level:2, gear:['step', 'wall']};
+
+  assert.equal(allowed(exercises['step-up'], permissiveMenuOptions, strictSettings), false);
+  assert.equal(allowed(exercises['hiit-air-squats'], permissiveMenuOptions, strictSettings), false);
+  assert.equal(allowed(exercises['wall-slide'], permissiveMenuOptions, strictSettings), false);
+  assert.equal(allowed(exercises.squat, permissiveMenuOptions, strictSettings), true);
+
+  const generated = generate(permissiveMenuOptions, strictSettings, () => 0.3);
+  assert.ok(generated);
+  assert.ok(generated.every(row => exercises[row.id].level === 0 && exercises[row.id].gear.length === 0));
+
+  // Narrowing constraints below current settings still works for generation.
+  const wideSettings = {...defaultSettings, level:2, gear:['wall', 'step']};
+  const narrowedOptions = {goal:'lower', minutes:15, poses:['stand'], noJump:true, level:0, gear:[]};
+  const narrowed = generate(narrowedOptions, wideSettings, () => 0.3);
+  assert.ok(narrowed);
+  assert.ok(narrowed.every(row => exercises[row.id].level === 0 && exercises[row.id].gear.length === 0));
+});
+
+test('paired exercises swap cleanly as a unit into either a single move or another pair', () => {
+  const options = {goal:'balance', minutes:20, poses:Object.keys(poses), noJump:true};
+  const settings = {...defaultSettings, level:1, gear:['wall','step']};
+  const rows = [
+    {id:'march', seconds:150, rest:0},
+    {id:'step-up', reps:12, rest:25},
+    {id:'hiit-right-split-squats', reps:6, rest:25},
+    {id:'hiit-left-split-squats', reps:6, rest:10},
+    {id:'slow-march', seconds:225, rest:10}
+  ];
+
+  // Swapping a non-paired move (step-up) never suggests one side of a split pair.
+  const stepSwaps = alternatives(rows, 1, options, settings);
+  assert.ok(stepSwaps.length > 0);
+  assert.ok(stepSwaps.every(row => !sidePartner(row.id)));
+
+  // Swapping a paired move (right split squat) into a single move removes both sides.
+  const pairSwaps = alternatives(rows, 2, options, settings);
+  const singleSwap = pairSwaps.find(row => row.id === 'hiit-air-squats');
+  assert.ok(singleSwap);
+  const replacedWithSingle = replaceRow(rows, 2, singleSwap, options, settings);
+  const singleIds = replacedWithSingle.map(r => r.id);
+  assert.ok(singleIds.includes('hiit-air-squats'));
+  assert.ok(!singleIds.includes('hiit-right-split-squats'));
+  assert.ok(!singleIds.includes('hiit-left-split-squats'));
+  assert.ok(estimate(replacedWithSingle) <= options.minutes * 60);
+
+  // Swapping a paired move into another paired move replaces both sides as a complete pair.
+  const pairedSwap = pairSwaps.find(row => sidePartner(row.id));
+  assert.ok(pairedSwap);
+  const replacedWithPair = replaceRow(rows, 2, pairedSwap, options, settings);
+  const pairIds = replacedWithPair.map(r => r.id);
+  assert.ok(pairIds.includes(pairedSwap.id));
+  assert.ok(pairIds.includes(sidePartner(pairedSwap.id)));
+  assert.ok(!pairIds.includes('hiit-right-split-squats'));
+  assert.ok(!pairIds.includes('hiit-left-split-squats'));
+  assert.ok(estimate(replacedWithPair) <= options.minutes * 60);
 });

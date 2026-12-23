@@ -54,10 +54,11 @@ export function sidePartner(id) {
 
 export function effectiveSettings(options, settings) {
   if (!options || (options.level === undefined && options.gear === undefined)) return settings;
+  // Menu-side options may narrow generation constraints, but never relax current user settings.
   return {
     ...settings,
-    ...(options.level === undefined ? {} : {level: options.level}),
-    ...(options.gear === undefined ? {} : {gear: options.gear})
+    ...(options.level === undefined ? {} : {level: Math.min(options.level, settings.level)}),
+    ...(options.gear === undefined ? {} : {gear: options.gear.filter(item => settings.gear.includes(item))})
   };
 }
 
@@ -338,8 +339,8 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
 
   for (const item of main) {
     const partnerId = sidePartner(item.id);
-    if (partnerId && mainById.has(partnerId)) {
-      if (!rightSidePartner.has(item.id)) continue;
+    if (partnerId) {
+      if (!mainById.has(partnerId) || !rightSidePartner.has(item.id)) continue;
       const partner = mainById.get(partnerId);
       const firstRow = dose(item, settings, options);
       const secondRow = dose(partner, settings, options);
@@ -905,6 +906,41 @@ export function explainPlan(options, settings, rows) {
   return {reason,gap,time,missing,eligibleMain:eligibleMain.length,suggestions:suggestions.slice(0,3)};
 }
 
+function findPartnerIndex(rows, index) {
+  const current = rows[index];
+  if (!current) return -1;
+  const partnerId = sidePartner(current.id);
+  if (!partnerId) return -1;
+  const phase = phaseOf(exercises[current.id]);
+  for (const candidate of [index + 1, index - 1]) {
+    if (candidate >= 0 && candidate < rows.length
+        && rows[candidate].id === partnerId
+        && phaseOf(exercises[rows[candidate].id]) === phase) {
+      return candidate;
+    }
+  }
+  return rows.findIndex((row, i) => i !== index && row.id === partnerId && phaseOf(exercises[row.id]) === phase);
+}
+
+export function replaceRow(rows, index, replacementRow, options, settings) {
+  const s = effectiveSettings(options, settings);
+  const partnerIndex = findPartnerIndex(rows, index);
+  const newPartnerId = sidePartner(replacementRow.id);
+  if (partnerIndex >= 0) {
+    const first = Math.min(index, partnerIndex);
+    const second = Math.max(index, partnerIndex);
+    const replacement = newPartnerId
+      ? (() => {
+          const partnerDose = dose(exercises[newPartnerId], s, options);
+          return [replacementRow, {...partnerDose, rest: Math.min(partnerDose.rest, 10)}];
+        })()
+      : [replacementRow];
+    const next = [...rows.slice(0, first), ...replacement, ...rows.slice(first + 1, second), ...rows.slice(second + 1)];
+    return arrangePhasePostures(next);
+  }
+  return arrangePhasePostures(rows.with(index, replacementRow));
+}
+
 export function alternatives(rows, index, options, settings) {
   const s = effectiveSettings(options, settings);
   const current = exercises[rows[index].id];
@@ -912,11 +948,20 @@ export function alternatives(rows, index, options, settings) {
   const goalKey = selectedGoal(options);
   const focusSet = goalKey && goals[goalKey].focusRegions ? new Set(goals[goalKey].focusRegions) : null;
   const currentPartner = sidePartner(current.id);
-  const candidates = catalog.filter(item => item.id !== current.id && allowed(item, options, s)
-    && (item.type === current.type || (selected.includes(item.type) && selected.includes(current.type)))
-    && (currentPartner || !sidePartner(item.id)))
-    .filter(item => !['warm','cool'].includes(current.type)
-      || (Boolean(current.held)===Boolean(item.held) && !rows.some(row=>row.id===item.id)));
+  const partnerIndex = findPartnerIndex(rows, index);
+  const isPaired = partnerIndex >= 0;
+  const candidates = catalog.filter(item => {
+    if (item.id === current.id || item.id === currentPartner) return false;
+    if (!allowed(item, options, s)) return false;
+    if (!(item.type === current.type || (selected.includes(item.type) && selected.includes(current.type)))) return false;
+    if (['warm','cool'].includes(current.type)) {
+      return Boolean(current.held) === Boolean(item.held) && !rows.some(row => row.id === item.id);
+    }
+    const candidatePartner = sidePartner(item.id);
+    if (!isPaired) return !candidatePartner;
+    if (!candidatePartner) return true;
+    return rightSidePartner.has(item.id) && allowed(exercises[candidatePartner], options, s);
+  });
   const rank = item => Number(item.pose === current.pose) * 4
     + (isMainType(item.type) ? levelFitScore(item, s.level) + focusFitScore(exerciseRegions(item), focusSet) + (item.gear.length ? 1.2 : 0) : 0);
   return candidates.map(item => {
@@ -928,7 +973,10 @@ export function alternatives(rows, index, options, settings) {
       row.rest = rows[index].rest;
     }
     return row;
-  }).filter(row => estimate(rows.with(index,row)) <= options.minutes * 60)
+  }).filter(row => {
+    const next = replaceRow(rows, index, row, options, s);
+    return next.length <= maxPlanRows && estimate(next) <= options.minutes * 60;
+  })
     .sort((a,b) => rank(exercises[b.id]) - rank(exercises[a.id]));
 }
 
