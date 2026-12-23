@@ -327,6 +327,10 @@ function holdTargetIndex(poses) {
   const last = JSON.stringify(poses.at(-1));
   if (first !== last) return poses.length - 1;
   for (let i = 1; i < poses.length - 1; i++) {
+    const current = JSON.stringify(poses[i]);
+    if (current !== first && current === JSON.stringify(poses[i + 1])) return i;
+  }
+  for (let i = 1; i < poses.length - 1; i++) {
     if (JSON.stringify(poses[i]) !== first) return i;
   }
   return 1;

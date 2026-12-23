@@ -171,8 +171,10 @@ const sidePlank = figure([[216,142],[197,153],[141,168]],
   [[192,153],[190,178],[158,171],[143,167],[99,177],[62,188],[71,194]]);
 const sideDip = {...sidePlank,hip:[141,189],lp:[137,190],rp:[143,188],lk:[97,192],rk:[99,189]};
 const sideReach = {...sidePlank,re:[188,125],rh:[183,93]};
+const sideReachMid = {...sidePlank,re:[160,145],rh:[132,148]};
 const sideUnder = {...sidePlank,re:[168,167],rh:[172,191],neck:[198,158]};
-const sideCrunch = {...sidePlank,re:[168,148],rh:[182,128],rk:[167,149],rf:[132,172],rt:[123,179]};
+const sideCrunchStart = {...sidePlank,re:[216,126],rh:[242,105],rk:[101,164],rf:[59,161],rt:[61,150]};
+const sideCrunch = {...sidePlank,re:[164,124],rh:[191,110],rk:[157,127],rf:[115,134],rt:[106,125]};
 const chairDip = figure([[145,65],[142,84],[140,145]],
   [[135,89],[116,118],[112,142],[135,145],[170,161],[189,198],[207,198]]);
 const chairDipLow = {...chairDip,head:[147,86],neck:[145,107],hip:[140,165],ls:[136,113],rs:[149,113],
@@ -185,7 +187,8 @@ const plankFeetOut = {...plankFootOut,rk:[119,175],rf:[93,188],rt:[102,198]};
 const plankFarFootOut = {...plank,rk:plankFeetOut.rk,rf:plankFeetOut.rf,rt:plankFeetOut.rt};
 const plankHopOut = {...plankFeetOut,lf:[49,176],rf:[91,176],lt:[59,185],rt:[100,185]};
 const plankHopIn = {...plank,lf:[61,177],rf:[76,177],lt:[70,186],rt:[85,186]};
-const splitJump = {...jump,lp:[145,96],rp:[158,96],lk:[163,131],rk:[144,133],lf:[159,169],rf:[132,172]};
+const splitJump = {...jump,lp:[145,100],rp:[158,100],lk:[163,135],rk:[144,137],lf:[159,173],rf:[132,176],
+  le:[164,74],lh:[190,71],re:[146,81],rh:[135,105]};
 const sidePlankShift = {...sidePlank,hip:[141,160],lp:[137,161],rp:[143,159]};
 const kneeling = figure([[164,65],[156,85],[151,145]],
   [[149,93],[145,122],[142,146],[145,145],[145,198],[103,193],[91,198]]);
@@ -201,7 +204,7 @@ const skaterOther = reflect(skaterStart);
 const skaterAir = {...narrow,head:[150,26],neck:[150,44],hip:[150,102],
   lk:[135,141],rk:[168,144],lf:[122,179],rf:[176,176],lt:[114,179],rt:[183,179]};
 const walkHands = {...burpeeBend,lh:[238,198],le:[228,165]};
-const extendedArms = {...released,le:[169,174],re:[182,174],lh:[149,167],rh:[161,165]};
+const extendedArms = {...released,le:[186,170],re:[199,170],lh:[212,166],rh:[225,166]};
 const widePush = {...plank,rs:[205,122],re:[219,157],rh:[225,198],le:[181,159],lh:[166,198]};
 const lowWidePush = {...lowPush,rs:[212,164],re:[234,172],rh:widePush.rh,le:[152,175],lh:widePush.lh};
 const diamondStart = {...plank,le:[190,165],re:[207,165],lh:[202,198],rh:[211,198]};
@@ -260,7 +263,16 @@ const pushPikeToe = {...pike,head:[188,137],neck:[174,127],hip:[135,98],
   lk:[106,139],rk:[119,139],lf:[93,181],rf:[106,181],lt:[102,198],rt:[115,198]};
 const cobraPulse = {...cobra,head:[216,150],neck:[195,162],ls:[185,168],rs:[198,168]};
 const armsProne = {...superman,lk:prone.lk,rk:prone.rk,lf:prone.lf,rf:prone.rf,lt:prone.lt,rt:prone.rt};
+const heelTouchStart = {...crunched,le:[135,176],lh:[164,185],re:[145,176],rh:[172,185]};
 const heelTouch = {...crunched,ls:[112,166],le:[145,177],lh:[178,195],rs:[120,167],re:[148,175],rh:[173,186]};
+const hollowArmUp = {...backFlat,head:[72,170],neck:[88,179],ls:[96,179],rs:[109,179],
+  le:[101,148],re:[114,148],lh:[103,118],rh:[116,118]};
+const hollowHugMid = {...hollow,head:[84,153],neck:[99,168],ls:[106,169],rs:[119,169],
+  le:[108,139],re:[121,139],lh:[125,115],rh:[138,115],lk:[171,161],rk:[184,161],lf:[210,162],rf:[223,162]};
+const tuckMid = {...hollow,head:[98,135],neck:[108,153],ls:[108,156],rs:[121,156],
+  le:[132,140],re:[145,140],lh:[152,122],rh:[165,122],lk:[175,157],rk:[188,157],lf:[214,161],rf:[227,161]};
+const jackArmsMid = {...narrow,le:[107,70],lh:[78,72],re:[193,70],rh:[222,72]};
+const armFront = {...stand,le:[173,74],re:[186,74],lh:[200,76],rh:[213,76]};
 const reverseCrunchUp = {...curlHip,lk:[146,127],rk:[159,127],lf:[148,85],rf:[161,85],lt:[158,75],rt:[171,75]};
 const narrowPulse = {...narrowSquat,head:[150,56],neck:[150,76],hip:[150,137],lp:[141,139],rp:[159,139]};
 const bearDonkey = {...bear,lk:[84,115],lf:[81,81],lt:[68,81]};
@@ -300,7 +312,7 @@ export const hiitPosesForDrawing = {
   bridgeDown, bridgeUp, bridgePulse, bridgeOneUp, bridgeOneDown, bridgeOneUpOther:swapSides(bridgeOneUp),
   bridgeOneDownOther:swapSides(bridgeOneDown), bridgeLift, bridgeLiftOther:swapSides(bridgeLift), backFlat,
   tabletop, legsUp, legsLow, crunched, curlHip, bicycle, bicycleOther:swapSides(bicycle), hollow, situp,
-  sitTwist, sitTwistOther, sidePlank, sideDip, sideReach, sideUnder, sideCrunch, chairDip, chairDipLow,
+  sitTwist, sitTwistOther, sidePlank, sideDip, sideReach, sideReachMid, sideUnder, sideCrunchStart, sideCrunch, chairDip, chairDipLow,
   wallSit, wallOne, wallOther:swapSides(wallOne), plankFootOut, plankFeetOut, plankFarFootOut, plankHopOut,
   plankHopIn, splitJump, sidePlankShift, kneeling, kneelingLean, halfKneel, reversePlank, reverseKnee,
   reverseKneeOther:swapSides(reverseKnee), jackWideSquat, skaterStart, skaterOther, skaterAir, walkHands,
@@ -311,12 +323,15 @@ export const hiitPosesForDrawing = {
   plankLiftLow, plankLiftLowOther:swapSides(plankLiftLow), supermanSweep, raisedTwist, raisedTwistOther,
   sidePlankOther:reflect(sidePlank), sideDipOther:reflect(sideDip),
   sidePlankShiftOther:reflect(sidePlankShift), sideReachOther:reflect(sideReach),
-  sideUnderOther:reflect(sideUnder), sideCrunchOther:reflect(sideCrunch), plankLateral, lateralWalkOut,
+  sideReachMidOther:reflect(sideReachMid),
+  sideUnderOther:reflect(sideUnder), sideCrunchStartOther:reflect(sideCrunchStart),
+  sideCrunchOther:reflect(sideCrunch), plankLateral, lateralWalkOut,
   lateralWalkIn, prisonerStand, reverseStand, reverseStandOther:swapSides(reverseStand), donkeyPulse,
   donkeyPulseOther:swapSides(donkeyPulse), wallStart, sealGround, stepToPlank, boxing, punch,
   punchOther:swapSides(punch), ropeStand, ropeAir, frogstand, starAir, thrusterReady, thrusterSquat,
-  pushPikeToe, pushPikeToeOther:swapSides(pushPikeToe), cobraPulse, armsProne, heelTouch,
+  pushPikeToe, pushPikeToeOther:swapSides(pushPikeToe), cobraPulse, armsProne, heelTouchStart, heelTouch,
   midPush, lowPushLateral, pushBack, cossack, cossackOther, supermanMid,
+  hollowArmUp, hollowHugMid, tuckMid, jackArmsMid, armFront,
   heelTouchOther:swapSides(heelTouch), reverseCrunchUp, narrowPulse, bearDonkey,
   bearDonkeyOther:swapSides(bearDonkey), oneBridgePulse, oneBridgePulseOther:swapSides(oneBridgePulse),
   oneBurpee, oneBurpeeOther:swapSides(oneBurpee), onePlank, onePlankOther:swapSides(onePlank), oneProne,

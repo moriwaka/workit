@@ -1,4 +1,4 @@
-import {trainingFor} from './hiit-training.js?v=2';
+import {trainingFor} from './hiit-training.js?v=3';
 
 // Movement names retain the original aliases for search and deduplication.
 export const hiitGroups = {

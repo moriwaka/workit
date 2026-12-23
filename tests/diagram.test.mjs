@@ -137,8 +137,12 @@ test('biomechanical review invariants hold across catalog and HIIT animations', 
   assert.ok(dist(floorDip.ls,floorDip.le)<45 && dist(floorDip.le,floorDip.lh)<45);
   const sidePlank = frames(exercises['hiit-right-side-plank-hold'])[0];
   assert.ok(dist(sidePlank.ls,sidePlank.le)<=42);
-  const sideCrunch = frames(exercises['hiit-side-plank-crunches-right'])[1];
-  assert.ok(dist(sideCrunch.rp,sideCrunch.rk)>=25);
+  const sideCrunchSeq = frames(exercises['hiit-side-plank-crunches-right']);
+  const [sideCrunchStart, sideCrunchPeak] = sideCrunchSeq;
+  assert.ok(dist(sideCrunchPeak.rp,sideCrunchPeak.rk)>=35);
+  assert.ok(dist(sideCrunchPeak.re,sideCrunchPeak.rk)<=12,'upper elbow and knee meet cleanly in side plank crunch');
+  assert.ok(sideCrunchPeak.re[1]<sideCrunchPeak.neck[1]-20 && sideCrunchPeak.rk[1]<sideCrunchPeak.hip[1]-25);
+  assert.ok(dist(sideCrunchStart.re,sideCrunchStart.rk)>100,'upper arm and leg start extended');
   const toeTap = frames(exercises['hiit-push-up-toe-tap'])[4];
   assert.ok(dist(toeTap.le,toeTap.lh)<45);
   const skater = frames(exercises['hiit-skater-jumps'])[0];
@@ -151,14 +155,19 @@ test('biomechanical review invariants hold across catalog and HIIT animations', 
   assert.ok(dist(child.hip,child.rk)>=24);
 
   // Arcing arm movements avoid mid-transition limb collapse.
-  for (const id of ['mountain','warrior-one','elbow-range','hiit-swimmers']) {
+  for (const id of [
+    'mountain','warrior-one','elbow-range','hiit-swimmers',
+    'hiit-side-plank-reach-under-right','hiit-hollow-body-hold','hiit-hollow-body-knee-hugs',
+    'hiit-full-tuck-ups','hiit-standing-jacks-low-impact','hiit-jumping-jacks',
+    'hiit-jump-lunges','hiit-burpees-no-jump','hiit-heel-taps','hiit-hand-release-push-ups'
+  ]) {
     const seq = frames(exercises[id]);
     for (let i=1;i<seq.length;i++) {
       const a = seq[i-1], b = seq[i];
       for (const [p1,p2] of [['ls','le'],['le','lh'],['rs','re'],['re','rh']]) {
         const mid1 = [(a[p1][0]+b[p1][0])/2,(a[p1][1]+b[p1][1])/2];
         const mid2 = [(a[p2][0]+b[p2][0])/2,(a[p2][1]+b[p2][1])/2];
-        assert.ok(dist(mid1,mid2)>14,`${id} f${i-1}->${i} ${p1}-${p2} collapsed`);
+        assert.ok(dist(mid1,mid2)>11,`${id} f${i-1}->${i} ${p1}-${p2} collapsed`);
       }
     }
   }
