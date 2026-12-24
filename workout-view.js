@@ -1,7 +1,7 @@
-import {catalog, exercises, gear, isMainType, phases, poses, zones} from './catalog.js?v=20';
+import {catalog, exercises, gear, isMainType, phases, poses, zones} from './catalog.js?v=21';
 import {curatedSource, evidence} from './evidence.js?v=18';
-import {allowed, effort, exerciseRegions, sideSwitchSeconds} from './planner.js?v=28';
-import {hiitExercises, hiitGroups, hiitPoses, hiitSubgroups} from './hiit-library.js?v=3';
+import {allowed, effort, exerciseRegions, sideSwitchSeconds} from './planner.js?v=29';
+import {hiitExercises, hiitGroups, hiitPoses, hiitSubgroups} from './hiit-library.js?v=5';
 
 export function latestExerciseResults(history) {
   const latest = new Map();

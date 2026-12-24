@@ -1,6 +1,6 @@
-import {exercises, phases, isMainType} from './catalog.js?v=20';
-import {effort, repSeconds, setLabels, sideSwitchSeconds} from './planner.js?v=28';
-import {announce, silence} from './media.js?v=25';
+import {exercises, phases, isMainType} from './catalog.js?v=21';
+import {effort, repSeconds, setLabels, sideSwitchSeconds} from './planner.js?v=29';
+import {announce, silence} from './media.js?v=27';
 
 export class Guide {
   constructor(plan, settings, callbacks) {
@@ -237,7 +237,7 @@ export class Guide {
     if (ended && ['work','switch'].includes(this.phase)) this.record('stopped');
     this.callbacks.finish({
       id:crypto.randomUUID(), date:this.date, name:this.plan.name,
-      active:Math.round(this.active), ended,
+      active:Math.min(86400,Math.round(this.active)), ended,
       results:this.results, rating:''
     });
   }

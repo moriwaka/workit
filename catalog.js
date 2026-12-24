@@ -1,4 +1,4 @@
-import {hiitGuided} from './hiit-library.js?v=4';
+import {hiitGuided} from './hiit-library.js?v=5';
 
 export const poses = { stand: '立位', sit: '床の座位', back: '仰向け', all4: '四つん這い', kneel: '膝立ち', side: '横向き',
   plank:'プランク・手足支持', prone:'うつ伏せ' };

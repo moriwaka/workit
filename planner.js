@@ -1,4 +1,4 @@
-import {catalog, exercises, poses, gear, zones, purposes, goals, regions, regionZones, isMainType} from './catalog.js?v=20';
+import {catalog, exercises, poses, gear, zones, purposes, goals, regions, regionZones, isMainType} from './catalog.js?v=21';
 import {curatedSource} from './evidence.js?v=18';
 
 export const defaultSettings = {
@@ -76,7 +76,7 @@ const protectiveZoneMap = new Map(catalog.map(item => {
     set.add('shoulder');
     set.add('forearm');
   }
-  if (item.pose === 'prone') set.add('core');
+  if (item.pose === 'prone' || item.pose === 'plank' || item.pose === 'standFloor') set.add('core');
   if (item.jumps) {
     set.add('calf');
     if (upright.has(item.pose)) set.add('quad');
@@ -97,6 +97,12 @@ export function allowed(exercise, options, settings) {
     && exercise.gear.every(item => s.gear.includes(item))
     && !protectiveZones(exercise).some(zone => s.blocked.includes(zone))
     && !s.excluded.includes(exercise.id);
+}
+
+function isSchedulable(item, options, settings) {
+  if (!allowed(item, options, settings)) return false;
+  const partnerId = sidePartner(item.id);
+  return !partnerId || allowed(exercises[partnerId], options, settings);
 }
 
 const restBaseByLevel = {
@@ -185,10 +191,18 @@ export function floorChanges(rows,{includePhaseBoundaries=true}={}) {
   },0);
 }
 
+const breathingMotions = new Set(['sitBreathe','breatheBack','standingStill']);
+
 export function arrangePhasePostures(rows) {
   const ordered = ['warm','main','cool'].flatMap(phase=>rows
     .filter(({id})=>phaseOf(exercises[id])===phase)
-    .sort((a,b)=>Number(upright.has(exercises[b.id].pose))-Number(upright.has(exercises[a.id].pose))));
+    .sort((a,b)=>{
+      if (phase==='cool') {
+        const breathDiff = Number(breathingMotions.has(exercises[a.id].motion)) - Number(breathingMotions.has(exercises[b.id].motion));
+        if (breathDiff) return breathDiff;
+      }
+      return Number(upright.has(exercises[b.id].pose))-Number(upright.has(exercises[a.id].pose));
+    }));
   if (ordered.length && ordered[0]!==rows[0]) {
     // The first row has no preceding rest. Preserve the total when it moves.
     const oldFirst = ordered.indexOf(rows[0]);
@@ -257,8 +271,6 @@ function phaseRows(ids,phase,minutes) {
     return {id,seconds,rest:phase==='warm' && index===0 ? 0 : 10};
   });
 }
-
-const breathingMotions = new Set(['sitBreathe','breatheBack','standingStill']);
 
 function cooldownOrder(item) {
   if (item.id==='slow-march') return 0;
@@ -804,7 +816,7 @@ export function summarizePlan(rows, options, settings) {
     const typeMatched = allForGear.filter(item => selected.includes(item.type));
     const poseMatched = typeMatched.filter(item => (item.requiredPoses ?? [item.pose]).every(pose => options.poses.includes(pose)));
     const levelMatched = poseMatched.filter(item => item.level <= s.level);
-    const eligible = levelMatched.filter(item => allowed(item, options, s));
+    const eligible = levelMatched.filter(item => isSchedulable(item, options, s));
 
     if (!typeMatched.length) {
       unusedGear.push({gear:g, reason:'type', message:`「${gear[g]}」を使う種目は現在の目的の対象外です。`});
@@ -857,7 +869,7 @@ export function explainPlan(options, settings, rows) {
   const missing = selected.filter(type=>!types.has(type));
   if (rows && gap<=75 && !missing.length) return null;
 
-  const eligible = catalog.filter(item=>allowed(item,options,s));
+  const eligible = catalog.filter(item=>isSchedulable(item,options,s));
   const eligibleMain = eligible.filter(item=>isMainType(item.type) && selected.includes(item.type));
   const eligibleTypes = new Set(eligibleMain.map(item=>item.type));
   const reason = !options.poses.length ? 'poses'
@@ -912,7 +924,8 @@ function findPartnerIndex(rows, index) {
   const partnerId = sidePartner(current.id);
   if (!partnerId) return -1;
   const phase = phaseOf(exercises[current.id]);
-  for (const candidate of [index + 1, index - 1]) {
+  const order = rightSidePartner.has(current.id) ? [index + 1, index - 1] : [index - 1, index + 1];
+  for (const candidate of order) {
     if (candidate >= 0 && candidate < rows.length
         && rows[candidate].id === partnerId
         && phaseOf(exercises[rows[candidate].id]) === phase) {
@@ -926,19 +939,20 @@ export function replaceRow(rows, index, replacementRow, options, settings) {
   const s = effectiveSettings(options, settings);
   const partnerIndex = findPartnerIndex(rows, index);
   const newPartnerId = sidePartner(replacementRow.id);
+  const replacement = newPartnerId
+    ? (() => {
+        const partnerDose = dose(exercises[newPartnerId], s, options);
+        return [replacementRow, {...partnerDose, rest: Math.min(partnerDose.rest, 10)}];
+      })()
+    : [replacementRow];
   if (partnerIndex >= 0) {
     const first = Math.min(index, partnerIndex);
     const second = Math.max(index, partnerIndex);
-    const replacement = newPartnerId
-      ? (() => {
-          const partnerDose = dose(exercises[newPartnerId], s, options);
-          return [replacementRow, {...partnerDose, rest: Math.min(partnerDose.rest, 10)}];
-        })()
-      : [replacementRow];
     const next = [...rows.slice(0, first), ...replacement, ...rows.slice(first + 1, second), ...rows.slice(second + 1)];
     return arrangePhasePostures(next);
   }
-  return arrangePhasePostures(rows.with(index, replacementRow));
+  const next = [...rows.slice(0, index), ...replacement, ...rows.slice(index + 1)];
+  return arrangePhasePostures(next);
 }
 
 export function alternatives(rows, index, options, settings) {
@@ -994,6 +1008,9 @@ export function validate(data) {
     throw new Error('workit のバックアップ（バージョン1）を選んでください。');
   }
   const s = data.settings;
+  if (s.adjustments !== undefined && (typeof s.adjustments !== 'object' || s.adjustments === null || Array.isArray(s.adjustments))) {
+    throw new Error('バックアップの強度または音声設定が不正です。');
+  }
   const adjustmentEntries = Object.entries(s.adjustments ?? {});
   if (!numberBetween(s.level, 0, 2) || !numberBetween(s.volume, 0, 100) || typeof s.voice !== 'boolean'
     || adjustmentEntries.some(([key,value]) => !Object.hasOwn(exercises,key) || !numberBetween(value,-2,2))) {
@@ -1008,14 +1025,14 @@ export function validate(data) {
   const name = val => typeof val === 'string' && val.trim().length && val.length <= 100;
   const dates = val => typeof val === 'string' && Number.isFinite(Date.parse(val));
   const cleanRow = row => {
-    if (!Object.hasOwn(exercises,row.id) || !numberBetween(row.rest,0,180)
+    if (!row || typeof row !== 'object' || !Object.hasOwn(exercises,row.id) || !numberBetween(row.rest,0,180)
       || (row.reps === undefined ? !numberBetween(row.seconds,1,600)
         : row.seconds !== undefined || !numberBetween(row.reps,1,60))) throw new Error('種目データが不正です。');
     if (exercises[row.id].sides && (row.seconds ?? row.reps) % 2) throw new Error('左右の種目データが不正です。');
     return row.reps === undefined ? {id:row.id, rest:row.rest, seconds:row.seconds} : {id:row.id, rest:row.rest, reps:row.reps};
   };
   const saved = data.saved.map(entry => {
-    if (!id(entry.id) || !name(entry.name)
+    if (!entry || typeof entry !== 'object' || !id(entry.id) || !name(entry.name)
       || !numberBetween(entry.options?.minutes,10,40) || !Array.isArray(entry.rows)
       || entry.rows.length < 3 || entry.rows.length > maxPlanRows) throw new Error('保存メニューが不正です。');
     const rows = entry.rows.map(cleanRow);
@@ -1052,10 +1069,11 @@ export function validate(data) {
     }, rows};
   });
   const history = data.history.map(entry => {
-    if (!id(entry.id) || !name(entry.name) || !dates(entry.date) || !numberBetween(entry.active,0,86400)
+    if (!entry || typeof entry !== 'object' || !id(entry.id) || !name(entry.name) || !dates(entry.date) || !numberBetween(entry.active,0,86400)
       || typeof entry.ended !== 'boolean' || !Array.isArray(entry.results) || entry.results.length > maxPlanRows
       || (entry.rating !== '' && !Object.hasOwn(ratingLabels,entry.rating))) throw new Error('履歴の形式が不正です。');
     const results = entry.results.map(item => {
+      if (!item || typeof item !== 'object') throw new Error('履歴の種目データが不正です。');
       const row = cleanRow(item.row);
       if (!Object.hasOwn(statusLabels,item.status) || (item.rating && !Object.hasOwn(ratingLabels,item.rating))) {
         throw new Error('履歴の種目データが不正です。');

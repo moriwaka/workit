@@ -98,7 +98,7 @@ test('heel digs animate when a scheduled frame predates opening or replaying the
     assert.notDeepEqual(moving,start);
     frame(22000);
     const settled=[...marks];
-    frame(25000);
+    assert.equal(callbacks.length,0,'animation loop stops once held pose settles');
     assert.deepEqual(marks,settled);
 
     attachDiagram(canvas,exercises.mountain);
@@ -108,8 +108,7 @@ test('heel digs animate when a scheduled frame predates opening or replaying the
     frame(33500);
     const top=[...marks];
     assert.notDeepEqual(midArm,top);
-    frame(36000);
-    assert.deepEqual(marks,top);
+    assert.equal(callbacks.length,0,'animation loop stops once mountain pose settles');
   });
 });
 
@@ -159,7 +158,9 @@ test('biomechanical review invariants hold across catalog and HIIT animations', 
     'mountain','warrior-one','elbow-range','hiit-swimmers',
     'hiit-side-plank-reach-under-right','hiit-hollow-body-hold','hiit-hollow-body-knee-hugs',
     'hiit-full-tuck-ups','hiit-standing-jacks-low-impact','hiit-jumping-jacks',
-    'hiit-jump-lunges','hiit-burpees-no-jump','hiit-heel-taps','hiit-hand-release-push-ups'
+    'hiit-jump-lunges','hiit-burpees-no-jump','hiit-heel-taps','hiit-hand-release-push-ups',
+    'hiit-squat-to-calf-raise','hiit-squat-reach-no-jump','hiit-burpees',
+    'hiit-full-burpees-chest-to-floor','hiit-4-lunge-jumps-1-burpee'
   ]) {
     const seq = frames(exercises[id]);
     for (let i=1;i<seq.length;i++) {
@@ -177,4 +178,10 @@ test('biomechanical review invariants hold across catalog and HIIT animations', 
   assert.equal(cossackSeq.length,5);
   assert.deepEqual(cossackSeq[2],cossackSeq[0]);
   assert.ok(cossackSeq[1].rt[1]<cossackSeq[1].rf[1]-10);
+
+  // Reverse lunge pulses step the named leg back (near=right, far=left in side view).
+  const revRight = frames(exercises['hiit-reverse-lunge-pulse-right'])[2];
+  const revLeft = frames(exercises['hiit-reverse-lunge-pulse-left'])[2];
+  assert.ok(revRight.lf[0] < revRight.rf[0], 'reverse-lunge-pulse-right steps the right (near) leg back');
+  assert.ok(revLeft.rf[0] < revLeft.lf[0], 'reverse-lunge-pulse-left steps the left (far) leg back');
 });

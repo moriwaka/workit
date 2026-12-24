@@ -50,7 +50,11 @@ const invalid = [
   ['unknown excluded exercise',data=>{data.settings.excluded=['unknown'];}],
   ['unknown known exercise',data=>{data.settings.known=['unknown'];}],
   ['invalid adjustment',data=>{data.settings.adjustments={calf:3};}],
+  ['non-object adjustments array',data=>{data.settings.adjustments=[];}],
+  ['non-object adjustments number',data=>{data.settings.adjustments=42;}],
   ['unknown adjustment exercise',data=>{data.settings.adjustments={unknown:1};}],
+  ['null saved entry',data=>{data.saved[0]=null;}],
+  ['null saved row',data=>{data.saved[0].rows[0]=null;}],
   ['invalid menu id',data=>{data.saved[0].id='<script>'; }],
   ['blank menu name',data=>{data.saved[0].name=' ';}],
   ['unknown purpose',data=>{data.saved[0].options.purpose='unknown';}],
@@ -70,6 +74,8 @@ const invalid = [
   ['over-budget menu',data=>{data.saved[0].rows[0].seconds=600;}],
   ['out-of-order phases',data=>{data.saved[0].rows.reverse();}],
   ['duplicate menu ids',data=>{data.saved.push(structuredClone(data.saved[0]));}],
+  ['null history entry',data=>{data.history[0]=null;}],
+  ['null history result',data=>{data.history[0].results[0]=null;}],
   ['invalid date',data=>{data.history[0].date='invalid';}],
   ['negative active time',data=>{data.history[0].active=-1;}],
   ['non-boolean ended flag',data=>{data.history[0].ended=1;}],
@@ -83,6 +89,6 @@ for (const [name,corrupt] of invalid) {
   test(`backup rejects ${name}`, () => {
     const data = backup();
     corrupt(data);
-    assert.throws(()=>validate(data));
+    assert.throws(()=>validate(data), err => err instanceof Error && !(err instanceof TypeError));
   });
 }

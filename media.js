@@ -1,5 +1,5 @@
 import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=21';
-import {sideSwitchSeconds} from './planner.js?v=23';
+import {sideSwitchSeconds} from './planner.js?v=29';
 
 const pink = '#ed865f';
 const purple = '#523290';
@@ -308,8 +308,11 @@ export function attachDiagram(canvas, exercise) {
       return [key,[300-x,y]];
     })))
     : positions;
-  diagrams.set(canvas,{exercise,poses,otherSide,started:null,paused:reducedMotion.matches});
+  const holdTarget = exercise.held && poses.length > 2 ? holdTargetIndex(poses) : 0;
+  const paused = reducedMotion.matches;
+  diagrams.set(canvas,{exercise,poses,otherSide,holdTarget,started:null,paused});
   draw(canvas,poses[0],poses[0],0);
+  if (!paused && !exercise.still) scheduleAnimation();
 }
 
 export function setDiagramFrame(canvas, frame) {
@@ -320,6 +323,7 @@ export function setDiagramFrame(canvas, frame) {
   const endIndex = state.exercise.motion==='march' ? 1 : last===4 ? 2 : last;
   const index = frame === 'end' ? endIndex : frame.startsWith('pose-') ? Number(frame.slice(5)) : 0;
   draw(canvas,state.poses[index],state.poses[index],index ? 1 : 0,index);
+  if (!state.paused && !state.exercise.still) scheduleAnimation();
 }
 
 function holdTargetIndex(poses) {
@@ -337,7 +341,7 @@ function holdTargetIndex(poses) {
 }
 
 function drawHeldSequence(canvas,state,elapsed) {
-  const target = holdTargetIndex(state.poses);
+  const target = state.holdTarget;
   const segments = Math.max(1,target);
   const progress = Math.max(0,Math.min(segments,(elapsed-.5)/.9));
   const stage = Math.min(segments-1,Math.floor(progress));
@@ -364,7 +368,15 @@ function drawSequence(canvas,state,elapsed) {
   draw(canvas,state.poses[stage],state.poses[next],smooth,ratio<.5 ? stage : next);
 }
 
+let animationFrame = null;
+
+function scheduleAnimation() {
+  if (animationFrame === null) animationFrame = requestAnimationFrame(animate);
+}
+
 function animate(now) {
+  animationFrame = null;
+  let active = false;
   for (const canvas of document.querySelectorAll('canvas[data-diagram]')) {
     const state = diagrams.get(canvas);
     if (!state || state.paused || state.exercise.still) continue;
@@ -376,6 +388,7 @@ function animate(now) {
     if (state.poses.length>2) {
       if (state.exercise.held) drawHeldSequence(canvas,state,elapsed);
       else drawSequence(canvas,state,elapsed);
+      if (!state.paused) active = true;
       continue;
     }
     const [first,last] = state.poses;
@@ -383,16 +396,17 @@ function animate(now) {
       const ratio = Math.max(0,Math.min(1,(elapsed-.7)/1.4));
       draw(canvas,first,last,ratio);
       if (ratio===1) state.paused = true;
+      else active = true;
       continue;
     }
     const phase = (elapsed % cycle) / cycle;
     const posed = Math.max(0,Math.min(1,(phase % .5 - .08) / .34));
     const eased = posed * posed * (3 - 2 * posed);
     draw(canvas,first,last,phase < .5 ? eased : 1 - eased);
+    active = true;
   }
-  requestAnimationFrame(animate);
+  if (active) scheduleAnimation();
 }
-requestAnimationFrame(animate);
 
 let soundContext;
 let soundNodes = [];

@@ -1,4 +1,4 @@
-import {trainingFor} from './hiit-training.js?v=3';
+import {trainingFor} from './hiit-training.js?v=4';
 
 // Movement names retain the original aliases for search and deduplication.
 export const hiitGroups = {
@@ -11,6 +11,10 @@ export const hiitPoses = {
 };
 const difficultyLevel = {easy:0,medium:1,hard:2};
 const requiredPoses = {chair:['stand'],standFloor:['stand','plank'],standKneel:['stand','kneel']};
+const moveRequiredPoses = {
+  'push-up-childs-pose':['plank','all4'],
+  'half-pushup-to-superman-pose':['plank','prone']
+};
 
 const bodyParts = {
   upperBody:['上半身',['shoulder','forearm','chest']],
@@ -69,15 +73,15 @@ const families = {
     [[["cobra-pulses", "Cobra pulses"]], "コブラ・パルス", "prone", "easy", false, "back", "うつ伏せから骨盤をつけたまま胸を起こし、低い位置で胸を小さく上下する。"],
     [[["frogstand-hold", "Frogstand hold"]], "フロッグスタンドで静止", "plank", "hard", false, "upperBody core", "しゃがんで両手をつき、膝を上腕に当てる。重心を手へ移し、足を浮かせてバランスを取る。"],
     [[["commandos", "Commandos"]], "アップダウン・プランク", "plank", "medium", false, "shoulder triceps core", "手で支えるプランクから前腕を片方ずつつき、片手ずつ起き上がる。先に動く腕を交代する。"],
-    [[["1-arm-commandos", "1-arm commandos"]], "片側主導のアップダウン・プランク", "plank", "medium", false, "shoulder triceps core", "手と前腕のプランクを行き来し、同じ腕から下りて上がる。次のセットで主導する腕を替える。"],
+    [[["1-arm-commandos", "1-arm commandos"]], "片側主導のアップダウン・プランク", "plank", "medium", false, "shoulder triceps core", "手と前腕のプランクを行き来し、同じ腕から下りて上がる。途中で主導する腕を左右切り替える。"],
     [[["scapular-push-ups", "Scapular push-ups"]], "肩甲骨プッシュアップ", "plank", "easy", false, "back shoulder", "手で支えるプランクで肘を伸ばしたまま、肩甲骨を寄せて胸を少し沈め、床を押して戻す。"],
     [[["superman-lift-and-pull-back", "Superman lift & pull back"]], "スーパーマン＋肘引き", "prone", "easy", false, "back posterior", "うつ伏せで腕・胸・脚を軽く上げ、肘を肩の高さへ引く。腕を伸ばし直してから床へ戻す。"],
     [[["superwoman-arm-raises", "Superwoman arm raises"]], "うつ伏せの両腕上げ", "prone", "easy", false, "back", "脚を床に残してうつ伏せになり、胸と両腕を小さく浮かせて、そっと下ろす。"],
     [[["swimmers", "Swimmers"]], "うつ伏せのスイマー", "prone", "easy", false, "back posterior", "胸と脚を軽く浮かせ、伸ばした腕を頭上から体の横を通って腰の方へ回し、逆の軌道で戻す。"],
     [[["high-plank-arm-raises", "High plank arm raises"]], "ハイプランクの片腕上げ", "plank", "medium", false, "upperBody core", "腕立ての開始姿勢で片腕を肩の高さまで前へ伸ばし、手を戻して交代する。"],
     [[["tricep-dips-on-couch", "Tricep dips on couch"]], "椅子・ソファでトライセプスディップ", "chair", "medium", false, "triceps shoulder", "動かない椅子などの縁に手を置く。足を前に出して縁から腰を外し、肘を後ろへ曲げて体を上下する。", "chair"],
-    [[["divebomb-pushups", "Divebomb pushups"]], "ダイブボンバー・プッシュアップ", "plank", "hard", false, "upperBody", "お尻を高くし、胸を両手の間すれすれから前へ移しながら腕を伸ばす。お尻を後ろ上方へ戻す。"],
-    [[["half-pushup-to-superman-pose", "Half-pushup to superman pose"]], "プッシュアップ＋スーパーマン", "plank", "medium", false, "upperBody back", "腕立て姿勢から胸を床まで下ろし、うつ伏せで腕を前に伸ばして脚とともに浮かす。手をつき直して起きる。"],
+    [[["divebomb-pushups", "Divebomb pushups"]], "ダイブボンバー・プッシュアップ", "plank", "hard", false, "upperBody core", "お尻を高くし、胸を両手の間すれすれから前へ移しながら腕を伸ばす。お尻を後ろ上方へ戻す。"],
+    [[["half-pushup-to-superman-pose", "Half-pushup to superman pose"]], "プッシュアップ＋スーパーマン", "plank", "medium", false, "upperBody back core", "腕立て姿勢から胸を床まで下ろし、うつ伏せで腕を前に伸ばして脚とともに浮かす。手をつき直して起きる。"],
   ],
   "crunches": [
     [[["crunches", "Crunches"]], "クランチ", "back", "easy", false, "core", "仰向けで膝を立て、肩甲骨が浮くところまで上背部を丸めてから床へ戻す。"],
@@ -267,7 +271,7 @@ export const hiitExercises = Object.entries(families).flatMap(([subgroup,rows])=
     const held = slug !== 'half-burpee-squat-hold' && /(?:-hold$|-holds$|-hold-(?:right|left)$|^1-leg-hollow-hold-)/.test(slug);
     return [{
       id:existingId ?? 'hiit-'+slug, existingId, name, group, subgroup,
-      ...training, pose, requiredPoses:requiredPoses[pose],
+      ...training, pose, requiredPoses:moveRequiredPoses[slug] ?? requiredPoses[pose],
       level:Math.max(difficultyLevel[difficulty],jumps ? 1 : 0),
       held, timed:held, jumps,
       steps:summary.split('。').filter(Boolean).map(step=>step+'。'),

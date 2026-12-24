@@ -1,10 +1,10 @@
 import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=21';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=28';
-import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=26';
-import {Guide} from './guide.js?v=31';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=29';
+import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=27';
+import {Guide} from './guide.js?v=32';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
 import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=17';
-import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=4';
+import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=5';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -72,7 +72,7 @@ function openDialog(markup, {dismissOnBackdrop = false} = {}) {
   dialog.toggleAttribute('data-dismiss-on-backdrop',dismissOnBackdrop);
   dialog.innerHTML = markup;
   dialog.querySelector('h2').id = 'dialog-title';
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
 }
 
 function isBackdrop(event) {
@@ -269,7 +269,9 @@ function planMarkup(showRoutine) {
   const breakdown = workoutBreakdown(plan.rows);
   const planInfo = summarizePlan(plan.rows, plan.options, data.settings);
   const previousResults = latestExerciseResults(data.history);
+  const needsRefresh = planNeedsRefresh();
   const unavailable = validPlan() ? '' : 'disabled';
+  const refreshDisabled = needsRefresh ? 'disabled' : '';
   const levelMix = planInfo.levels
     .map((count, level) => count ? `${levels[level]} ${count}` : '')
     .filter(Boolean).join(' · ');
@@ -309,7 +311,7 @@ function planMarkup(showRoutine) {
       <p class="subtle">休憩・左右の切り替えを含む目安</p>
     </div>
     ${planNotice()}
-    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('別案を作る','regenerate','','',unavailable)}${button('保存','save-dialog','','',`aria-label="メニューを保存" ${unavailable}`)}</div>
+    <div class="actions plan-start">${button('ガイドを始める','start-dialog','primary','',unavailable)}${button('別案を作る','regenerate','','',refreshDisabled)}${button('保存','save-dialog','','',`aria-label="メニューを保存" ${unavailable}`)}</div>
     <section class="workout-overview" aria-label="メニューの時間配分と構成">
       <div class="phase-strip" aria-hidden="true">${breakdown.map(block=>`<span class="phase-${block.phase}" style="flex:${block.percent}"></span>`).join('')}</div>
       <dl class="phase-totals">${breakdown.map(block=>`<div><dt>${block.phase==='main' ? '本編' : phases[block.phase]}</dt><dd>${humanTime(block.seconds)}</dd></div>`).join('')}</dl>
@@ -346,7 +348,7 @@ function planMarkup(showRoutine) {
         return `<div class="routine-row"><div><button type="button" class="move-name" data-action="preview" data-value="${row.id}" aria-haspopup="dialog">${escape(item.name)}${set}</button>${gearTags}
           <div class="move-meta">${libraryPoses[item.pose]}${levelTag}${item.sides ? ` · 左右の切り替え ${sideSwitchSeconds}秒` : ''}${index ? ` · 前に休憩 ${row.rest}秒` : ''}</div>
           ${previousLabel ? `<div class="move-meta">${previousLabel}</div>` : ''}</div>
-          <span class="badge">${duration(row)}</span>${button('差し替え','replace','small',index, `aria-label="${escape(item.name)}${set}を差し替え"`)}</div>`;
+          <span class="badge">${duration(row)}</span>${button('差し替え','replace','small',index, `aria-label="${escape(item.name)}${set}を差し替え" ${refreshDisabled}`)}</div>`;
       }).join('')}</section>`).join('')}
     </details>`;
 }
@@ -354,9 +356,9 @@ function planMarkup(showRoutine) {
 function planNotice() {
   if (planNeedsRefresh()) return '<div class="alert plan-limit" role="status"><p>条件が変わりました。このメニューの開始・保存には作り直しが必要です。</p><div><button class="btn small" type="submit" form="plan-form">この条件で作り直す</button></div></div>';
   if (plan.rows.some(row => !Object.hasOwn(curatedSource,row.id))) {
-    return '<p class="alert">この保存メニューには現在の種目集にない動作が含まれています。「メニューを作る」を押すと、出典のある種目で作り直せます。</p>';
+    return '<div class="alert plan-limit" role="status"><p>この保存メニューには現在の種目集にない動作が含まれています。「この条件で作り直す」を押すと、出典のある種目で作り直せます。</p><div><button class="btn small" type="submit" form="plan-form">この条件で作り直す</button></div></div>';
   }
-  if (!validPlan()) return '<p class="alert">現在の設定で使えない種目があります。差し替えるか、メニューを作り直してください。</p>';
+  if (!validPlan()) return '<div class="alert plan-limit" role="status"><p>現在の設定で使えない種目があります。差し替えるか、メニューを作り直してください。</p><div><button class="btn small" type="submit" form="plan-form">この条件で作り直す</button></div></div>';
   return limitationNotice(plan.options,plan.rows);
 }
 
@@ -587,7 +589,7 @@ function renderGuide(focus=false) {
   else if (guide.phase==='work' && guide.row.reps) primary = button(guide.firstSide ? '片側を終えた' : '完了','done','primary');
 
   const fixedControls = pain
-    ? primary + button('症状が落ち着いたので次の種目へ','pain-skip')
+    ? primary + (next ? button('症状が落ち着いたので次の種目へ','pain-skip') : '')
     : `<div class="guide-action-row">${primary}
         ${guide.paused ? '' : button('一時停止','pause',primary ? '' : 'primary')}</div>
       <div class="guide-action-row">
@@ -757,6 +759,7 @@ function route(event) {
     requestGuideExit(page || 'plan');
     return;
   }
+  if (dialog.open) dialog.close();
   if (event?.type === 'hashchange' && !notice.hasAttribute('data-keep-on-navigation')) notice.hidden = true;
   document.body.classList.toggle('guide-active',page==='guide' && Boolean(session));
   document.querySelectorAll('.top nav a').forEach(link => {
@@ -816,7 +819,7 @@ function replaceDialog(index) {
   const current = plan.rows[index];
   const partnerId = sidePartner(current.id);
   const isPaired = Boolean(partnerId && plan.rows.some((row, i) => i !== index && row.id === partnerId));
-  const swapOptions = {...plan.options, poses:options.poses};
+  const swapOptions = {...plan.options};
   delete swapOptions.level;
   delete swapOptions.gear;
   const swaps = alternatives(plan.rows,index,swapOptions,data.settings);
@@ -1031,7 +1034,7 @@ document.addEventListener('click',event => {
     case 'replace': replaceDialog(Number(value)); break;
     case 'swap': {
       const [index,id] = value.split(':');
-      const swapOptions = {...plan.options, poses:options.poses};
+      const swapOptions = {...plan.options};
       delete swapOptions.level;
       delete swapOptions.gear;
       const row = alternatives(plan.rows,Number(index),swapOptions,s).find(row => row.id===id);
@@ -1043,7 +1046,7 @@ document.addEventListener('click',event => {
     }
     case 'save-dialog':
       if (!validPlan()) { snackbar('姿勢・道具・部位の条件に合うメニューに作り直してください。'); break; }
-      openDialog(`<h2>メニューを保存する</h2><form id="save-form" class="stack"><label>メニュー名<input type="text" name="name" maxlength="60" required value="${escape(plan.name)}"></label>
+      openDialog(`<h2>メニューを保存する</h2><form id="save-form" class="stack"><label>メニュー名<input type="text" name="name" maxlength="60" required pattern=".*\\S.*" title="1文字以上入力してください" value="${escape(plan.name)}"></label>
         <div class="actions end">${button('キャンセル','close')}<button class="btn primary" type="submit">保存</button></div></form>`);
       break;
     case 'open-plan': {

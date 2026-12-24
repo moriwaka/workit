@@ -1,4 +1,4 @@
-import {hiitGuided} from './hiit-library.js?v=3';
+import {hiitGuided} from './hiit-library.js?v=5';
 
 export const references = {
   jpStrength: ['厚生労働省「筋力トレーニングについて」','https://kennet.mhlw.go.jp/information/information/exercise/s-00-005.html'],

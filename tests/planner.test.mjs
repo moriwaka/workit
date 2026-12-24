@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=20';
 import {curatedSource, evidence, intensity, references} from '../evidence.js?v=18';
-import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, replaceRow, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=28';
+import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, replaceRow, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=29';
 
 const defaultOptions = {purpose:'stretch', minutes:15, poses:Object.keys(poses)};
 const withinPhaseChanges = rows=>floorChanges(rows,{includePhaseBoundaries:false});
@@ -518,10 +518,13 @@ test('knee rolls return through the middle and move both knees together with the
   }
 });
 
-test('the foot guides distinguish sole, heel and toe contact on the floor and the step', async () => {
+test('the foot guides distinguish sole, heel and toe contact on the floor and the step', async (t) => {
   globalThis.matchMedia=()=>({matches:false});
   globalThis.requestAnimationFrame=()=>{};
-  const {footContacts}=await import('../media.js?v=18');
+  t.after(() => {
+    for (const key of ['matchMedia','requestAnimationFrame']) delete globalThis[key];
+  });
+  const {footContacts}=await import('../media.js?v=27');
   const contacts=(pose)=>footContacts(pose,diagramFloor).map(({kind})=>kind);
   for (const [id,expected] of [
     ['toe-raise',['heel','heel']], ['calf',['toe','toe']], ['sit-ankles',['heel','heel']],
@@ -677,11 +680,21 @@ test('protective joint load filter guards wrists, shoulders, lower back, and lan
     assert.ok(allowed(exercises['side-clam'], full, restricted));
   }
 
-  // Lower-back protection excludes prone spinal extension exercises
+  // Lower-back protection excludes prone spinal extension, plank, and burpee exercises
   const noCore = {...base, blocked:['core']};
-  for (const id of ['hiit-cobra-push-ups', 'hiit-cobra-pulses', 'hiit-superman-lift-and-pull-back', 'hiit-swimmers']) {
+  for (const id of [
+    'hiit-cobra-push-ups', 'hiit-cobra-pulses', 'hiit-superman-lift-and-pull-back', 'hiit-swimmers',
+    'hiit-standard-push-ups', 'hiit-divebomb-pushups', 'hiit-half-pushup-to-superman-pose',
+    'hiit-reverse-plank-hold', 'hiit-burpees'
+  ]) {
     assert.ok(!allowed(exercises[id], full, noCore), `${id} must be blocked for core/lower-back`);
   }
+
+  // Compound plank moves respect their secondary required postures
+  assert.ok(!allowed(exercises['hiit-half-pushup-to-superman-pose'], {poses:['plank'], noJump:false}, base));
+  assert.ok(allowed(exercises['hiit-half-pushup-to-superman-pose'], {poses:['plank','prone'], noJump:false}, base));
+  assert.ok(!allowed(exercises['hiit-push-up-childs-pose'], {poses:['plank'], noJump:false}, base));
+  assert.ok(allowed(exercises['hiit-push-up-childs-pose'], {poses:['plank','all4'], noJump:false}, base));
 
   // Ankle/calf protection excludes all jumping exercises; quad protection excludes standing jumps
   const noCalf = {...base, blocked:['calf']};
@@ -805,4 +818,63 @@ test('paired exercises swap cleanly as a unit into either a single move or anoth
   assert.ok(!pairIds.includes('hiit-right-split-squats'));
   assert.ok(!pairIds.includes('hiit-left-split-squats'));
   assert.ok(estimate(replacedWithPair) <= options.minutes * 60);
+});
+
+test('replaceRow preserves adjacent repeated pairs and adds partner when replacing an unpaired row', () => {
+  const options = {goal:'custom', types:['strength'], minutes:15, poses:['side','sit'], noJump:true};
+  const settings = {...defaultSettings, level:1};
+  const rows = [
+    {id:'warm-side-clam', seconds:30, rest:0},
+    {id:'hiit-right-side-plank-hold', seconds:20, rest:25},
+    {id:'hiit-left-side-plank-hold', seconds:20, rest:10},
+    {id:'hiit-right-side-plank-hold', seconds:20, rest:25},
+    {id:'hiit-left-side-plank-hold', seconds:20, rest:10},
+    {id:'cool-side-clam', seconds:30, rest:10}
+  ];
+  // Replacing the left side of the first set (index 2) must remove indices 1 & 2, leaving indices 3 & 4 intact.
+  const replaced = replaceRow(rows, 2, {id:'hiit-floor-tricep-dips', reps:8, rest:25}, options, settings);
+  assert.deepEqual(replaced.map(r => r.id), [
+    'warm-side-clam',
+    'hiit-floor-tricep-dips',
+    'hiit-right-side-plank-hold',
+    'hiit-left-side-plank-hold',
+    'cool-side-clam'
+  ]);
+
+  // Replacing an unpaired row with a paired row inserts both sides.
+  const withPair = replaceRow(
+    [{id:'warm-side-clam', seconds:30, rest:0}, {id:'hiit-floor-tricep-dips', reps:8, rest:25}, {id:'cool-side-clam', seconds:30, rest:10}],
+    1, {id:'hiit-right-side-plank-hold', seconds:20, rest:25}, options, settings
+  );
+  assert.deepEqual(withPair.map(r => r.id), [
+    'warm-side-clam', 'hiit-right-side-plank-hold', 'hiit-left-side-plank-hold', 'cool-side-clam'
+  ]);
+});
+
+test('arrangePhasePostures keeps breathing at the end of mixed-posture cooldowns', () => {
+  const rows = [
+    {id:'march', seconds:45, rest:0},
+    {id:'squat', reps:6, rest:25},
+    {id:'cool-calf', seconds:30, rest:10},
+    {id:'cool-stand-breath', seconds:30, rest:10},
+    {id:'cool-sit-ankles', seconds:30, rest:10}
+  ];
+  const ordered = arrangePhasePostures(rows);
+  assert.deepEqual(ordered.map(r => r.id), ['march', 'squat', 'cool-calf', 'cool-sit-ankles', 'cool-stand-breath']);
+});
+
+test('summarizePlan and explainPlan ignore orphaned single-side paired exercises', () => {
+  const options = {goal:'custom', types:['strength'], minutes:15, poses:['stand'], noJump:true};
+  const onlyPairedIds = catalog.filter(item =>
+    Object.hasOwn(curatedSource, item.id) && item.type === 'strength' && item.pose === 'stand'
+    && item.id !== 'hiit-single-leg-wall-sit-hold-right'
+  ).map(item => item.id);
+  const settings = {...defaultSettings, level:2, gear:['wall'], excluded:onlyPairedIds};
+  const explanation = explainPlan(options, settings, null);
+  assert.equal(explanation.eligibleMain, 0);
+  assert.equal(explanation.reason, 'main');
+
+  const summary = summarizePlan([], options, settings);
+  const wallNotice = summary.unusedGear.find(item => item.gear === 'wall');
+  assert.equal(wallNotice?.reason, 'restricted');
 });

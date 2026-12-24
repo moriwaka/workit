@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
-import {alternatives, defaultSettings, validate} from '../planner.js?v=23';
+import {alternatives, defaultSettings, validate} from '../planner.js?v=29';
 
 test('two-sided preparation and cooldown substitutions survive backup restore', () => {
   const options = {purpose:'strength',minutes:10,poses:['all4','side']};
@@ -127,4 +129,72 @@ test('skipping rest starts the pending exercise without recording another skip',
   assert.equal(guide.phase,'work');
   assert.equal(guide.index,1);
   assert.deepEqual(guide.results,[{row:rows[0],status:'skipped',rating:''}]);
+});
+
+test('all production ES modules import each local module with one consistent specifier', () => {
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const files = fs.readdirSync(root).filter(file => file.endsWith('.js'));
+  const seen = new Map();
+  for (const file of files) {
+    const src = fs.readFileSync(path.join(root, file), 'utf8');
+    for (const match of src.matchAll(/^import\s+[\s\S]*?from\s+['"](\.\/[^'"]+)['"]/gm)) {
+      const specifier = match[1];
+      const base = specifier.split('?')[0];
+      if (!seen.has(base)) seen.set(base, new Set());
+      seen.get(base).add(specifier);
+    }
+  }
+  for (const [base, specifiers] of seen) {
+    assert.equal(specifiers.size, 1, `${base} imported with inconsistent specifiers: ${[...specifiers].join(', ')}`);
+  }
+});
+
+test('Guide shares Web Audio state with unlockSound and clamps active duration to 86400s', async t => {
+  let startedOscillators = 0;
+  let stoppedOscillators = 0;
+  class FakeAudioContext {
+    currentTime = 0;
+    destination = {};
+    resume() { return Promise.resolve(); }
+    createOscillator() {
+      return {
+        type: '',
+        frequency: {value: 0},
+        connect(dest) { return dest; },
+        start() { startedOscillators++; },
+        stop() { stoppedOscillators++; }
+      };
+    }
+    createGain() {
+      return {
+        gain: {setValueAtTime() {}, exponentialRampToValueAtTime() {}},
+        connect(dest) { return dest; }
+      };
+    }
+  }
+  globalThis.matchMedia = () => ({matches:false});
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.document = {hidden:false};
+  globalThis.window = {AudioContext: FakeAudioContext};
+  t.after(() => {
+    for (const key of ['matchMedia','requestAnimationFrame','document','window']) delete globalThis[key];
+  });
+  const {unlockSound, silence} = await import('../media.js?v=27');
+  const {Guide} = await import('../guide.js?v=32');
+  unlockSound();
+  const finished = [];
+  const row = {id:'squat',reps:4,rest:0};
+  const guide = new Guide({name:'テスト',rows:[row]},
+    {...defaultSettings,voice:true,volume:75,known:[row.id]},
+    {save(){},render(){},finish:entry=>finished.push(entry)});
+  t.after(() => clearInterval(guide.interval));
+  assert.ok(startedOscillators >= 1, 'Guide preview triggers Web Audio cue on shared media.js instance');
+  silence();
+  assert.ok(stoppedOscillators >= 1, 'silence() stops oscillators started by Guide');
+  guide.warmed = true;
+  guide.begin();
+  guide.started = null;
+  guide.offset = 90000;
+  guide.finish();
+  assert.equal(finished[0].active, 86400);
 });
