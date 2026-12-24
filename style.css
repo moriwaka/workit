@@ -52,6 +52,8 @@ details.plan-editor { padding-block:6px }
 .recovery-tip { background:#eef7f6; border:1px solid #cde4e1; color:#174c50; border-radius:10px; padding:11px 13px; font-size:.84rem; display:grid; gap:8px }
 .recovery-tip.is-caution { background:#fff2ec; border-color:#f6d3c5; color:#733c28 }
 .gear-tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:99px; font-size:.7rem; font-weight:720; color:#174c50; background:#e5f3f2; vertical-align:middle }
+.adjust-tag { display:inline-block; margin-left:6px; padding:1px 7px; border-radius:99px; font-size:.7rem; font-weight:720; color:var(--purple); background:var(--light); vertical-align:middle }
+.pain-badge { background:#fff2ec; color:var(--danger); border:1px solid #f0c9d2 }
 .plan-time { color:var(--purple); font-size:clamp(2rem,6vw,3.6rem); font-weight:820; letter-spacing:-.045em; font-variant-numeric:tabular-nums; line-height:1.15 }
 .plan-time span { font-size:.45em; letter-spacing:0 }
 .subtle { color:var(--muted); font-size:.85rem }
@@ -114,10 +116,29 @@ progress::-moz-progress-bar { background:var(--purple) }
 .guide-status h2 { font-size:clamp(1.3rem,3vw,2.1rem); line-height:1.25; margin:5px 0 3px; overflow-wrap:anywhere }
 .guide-status.is-rest { background:#174c50; border-color:#174c50; color:white }
 .guide-status.is-rest :is(.mini,.subtle,.clock) { color:inherit }
+.guide-status.is-switch { background:#fff7e8; border-color:#e8c78a }
+.guide-status.is-switch .mini { color:#8a4f08 }
+.guide-status.is-paused { border-style:dashed; border-width:2px; border-color:var(--purple) }
 .guide-status.is-pain { border-color:#f0c9d2 }
+.guide-stage-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px }
+.side-pill { display:inline-flex; align-items:center; padding:2px 9px; border-radius:99px; font-size:.75rem; font-weight:760; background:var(--light); color:var(--purple) }
+.guide-status.is-rest .side-pill { background:#ffffff24; color:white }
+.guide-status.is-switch .side-pill { background:#8a4f08; color:white }
 .next-prefix { font-size:.75em; font-weight:600 }
 .guide-status :is(.alert,.guide-prep) { margin-top:8px }
-.guide-prep { font-size:.88rem }
+.guide-target { margin-top:8px; font-size:.86rem; line-height:1.45 }
+.guide-target strong { color:var(--purple); margin-right:6px }
+.guide-status.is-rest .guide-target strong { color:#cde4e1 }
+.guide-cue { margin-top:8px; padding:9px 12px; border-radius:10px; background:#fff2ec; border:1px solid #f6d3c5; color:#733c28; font-size:.86rem; line-height:1.5 }
+.guide-cue strong { margin-right:6px }
+.guide-status.is-rest .guide-cue { background:#ffffff1c; border-color:#ffffff33; color:white }
+.guide-prep { padding:9px 12px; border-radius:10px; background:var(--light); border:1px solid #d7c7ef; color:var(--deep); font-size:.88rem; line-height:1.5 }
+.guide-status.is-rest .guide-prep { background:#ffffff22; border-color:#ffffff40; color:white }
+.step-meter { height:6px; border-radius:99px; background:var(--line); overflow:hidden; margin-top:8px }
+.step-meter span { display:block; height:100%; width:100%; border-radius:99px; background:var(--purple); transition:width .12s linear }
+.guide-status.is-rest .step-meter { background:#ffffff2b }
+.guide-status.is-rest .step-meter span { background:#a8e6df }
+.guide-status.is-switch .step-meter span { background:#c67612 }
 .guide-copy { grid-area:copy; padding:0 4px }
 .guide-copy h3 { font-size:1rem }
 .guide-next { border-top:1px solid var(--line); margin-top:10px; padding-top:8px }
@@ -153,7 +174,7 @@ dialog .stack { gap:9px }
   padding:9px max(12px,env(safe-area-inset-right)) calc(9px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)) }
 .guide-actions > div { margin:auto; max-width:1120px; display:flex; flex-wrap:wrap; gap:8px }
 .guide-actions .btn { min-height:48px; font-size:.9rem }
-.guide-action-row { display:flex; gap:8px }
+.guide-action-row { display:flex; flex-wrap:wrap; gap:8px }
 .guide-action-row:first-child { flex:1 }
 .guide-action-row:first-child > .primary { min-width:160px }
 .guide-action-row:nth-child(2) { margin-inline-start:auto }
@@ -216,8 +237,25 @@ dialog .stack { gap:9px }
 .history-results { padding-inline-start:1.5rem }
 .history-results li { margin-block:.4rem }
 .library-meta { display:block; color:var(--muted); font-size:.8rem; line-height:1.5 }
+.library-unavailable { color:#8f3a1e; font-weight:650 }
 .library-compact-conditions { display:none }
 .library-table td .library-meta { margin-top:4px }
+.prep-checklist { display:grid; gap:8px; margin:12px 0; padding:12px 14px; border-radius:10px; background:var(--bg); border:1px solid var(--line) }
+.prep-checklist div { display:grid; grid-template-columns:5.5em minmax(0,1fr); gap:8px; font-size:.86rem; line-height:1.5 }
+.prep-checklist dt { color:var(--muted); font-weight:700 }
+.prep-checklist dd { margin:0; font-weight:650 }
+.replace-current { margin-bottom:10px; padding:9px 12px; border-radius:10px; background:var(--bg); border:1px solid var(--line); font-size:.85rem }
+.replace-summary { margin-top:4px; font-size:.82rem; color:var(--ink); line-height:1.45 }
+.rating-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.rating-choices .choice span { width:100%; justify-content:center; flex-direction:column; gap:2px; text-align:center; padding:10px 8px }
+.rating-choices .choice small { font-size:.72rem; font-weight:500; opacity:.85 }
+.exercise-rating-list { list-style:none; padding:0; margin:10px 0 0; display:grid; gap:10px }
+.exercise-rating-row { display:grid; gap:6px; padding-bottom:10px; border-bottom:1px solid var(--line) }
+.exercise-rating-row:last-child { border-bottom:0; padding-bottom:0 }
+.exercise-rating-name { font-size:.88rem; font-weight:700 }
+.rating-compact { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+.rating-compact .choice span { width:100%; justify-content:center; min-height:38px; padding:6px 6px; font-size:.78rem }
+.coach-note { background:#eef7f6; border:1px solid #cde4e1; color:#174c50; border-radius:10px; padding:10px 12px; font-size:.86rem; line-height:1.55 }
 dialog:has(.preview-head) { padding-top:0 }
 .preview-head { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:16px 0 8px; background:var(--surface) }
 .preview-head h2 { margin:0 0 3px; overflow-wrap:anywhere }

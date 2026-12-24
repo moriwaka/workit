@@ -458,3 +458,18 @@ export function announce(text, settings, frequency = 0) {
   tone.start(t);
   tone.stop(t+.2);
 }
+
+let wakeLock = null;
+export async function requestWakeLock() {
+  try {
+    if (wakeLock || typeof navigator === 'undefined' || !navigator.wakeLock || document.hidden) return;
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; }, {once: true});
+  } catch { /* Wake Lock is optional. */ }
+}
+
+export function releaseWakeLock() {
+  const current = wakeLock;
+  wakeLock = null;
+  current?.release().catch(() => {});
+}

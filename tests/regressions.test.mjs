@@ -179,8 +179,8 @@ test('Guide shares Web Audio state with unlockSound and clamps active duration t
   t.after(() => {
     for (const key of ['matchMedia','requestAnimationFrame','document','window']) delete globalThis[key];
   });
-  const {unlockSound, silence} = await import('../media.js?v=27');
-  const {Guide} = await import('../guide.js?v=32');
+  const {unlockSound, silence} = await import('../media.js?v=28');
+  const {Guide} = await import('../guide.js?v=33');
   unlockSound();
   const finished = [];
   const row = {id:'squat',reps:4,rest:0};
@@ -197,4 +197,126 @@ test('Guide shares Web Audio state with unlockSound and clamps active duration t
   guide.offset = 90000;
   guide.finish();
   assert.equal(finished[0].active, 86400);
+});
+
+test('Guide extends rest safely, reports concrete preparation details, and supports one-tap preview start', async t => {
+  globalThis.matchMedia = () => ({matches:false});
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.document = {hidden:false};
+  globalThis.window = {};
+  t.after(() => {
+    for (const key of ['matchMedia','requestAnimationFrame','document','window']) delete globalThis[key];
+  });
+  const {Guide} = await import('../guide.js?v=33');
+  let saved = 0;
+  const settings = {...defaultSettings, voice:false, known:[]};
+  const rows = [
+    {id:'march', seconds:30, rest:0},
+    {id:'band-open', reps:4, rest:20}
+  ];
+  const guide = new Guide({name:'テスト', rows}, settings, {save(){saved++;}, render(){}, finish(){}});
+  t.after(() => clearInterval(guide.interval));
+
+  assert.equal(guide.phase, 'preview');
+  assert.equal(guide.known, false);
+  guide.acknowledgeAndBegin();
+  assert.equal(saved, 1);
+  assert.equal(guide.known, true);
+  assert.equal(guide.phase, 'work');
+
+  guide.complete();
+  assert.equal(guide.phase, 'rest');
+  assert.equal(guide.needsPreparation, true);
+  assert.ok(guide.preparationDetails.some(line => line.includes('仰向け')));
+  assert.ok(guide.preparationDetails.some(line => line.includes('輪状バンド')));
+
+  assert.equal(guide.limit, 20);
+  assert.equal(guide.extendRest(15), true);
+  assert.equal(guide.limit, 35);
+  assert.equal(rows[1].rest, 20);
+  assert.equal(guide.extendRest(200), true);
+  assert.equal(guide.limit, 180);
+  assert.equal(guide.extendRest(15), false);
+});
+
+test('Guide announces timed halfway and 3-2-1 finish cues and final rep before side switch', async t => {
+  globalThis.matchMedia = () => ({matches:false});
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.document = {hidden:false};
+  globalThis.window = {};
+  t.after(() => {
+    for (const key of ['matchMedia','requestAnimationFrame','document','window']) delete globalThis[key];
+  });
+  const {Guide} = await import('../guide.js?v=33');
+  const spoken = [];
+  const rows = [
+    {id:'hiit-high-plank-hold', seconds:20, rest:0},
+    {id:'step-up', reps:4, rest:10}
+  ];
+  const guide = new Guide({name:'テスト', rows},
+    {...defaultSettings, voice:false, known:rows.map(r => r.id)},
+    {save(){}, render(){}, finish(){}});
+  t.after(() => clearInterval(guide.interval));
+  guide.speak = msg => spoken.push(msg);
+  guide.warmed = true;
+  guide.begin();
+
+  const at = elapsed => { guide.started = null; guide.offset = elapsed; guide.tick(); };
+  at(10);
+  assert.ok(spoken.some(msg => msg.includes('あと半分')));
+  at(17);
+  at(18);
+  at(19);
+  assert.deepEqual(spoken.slice(-3), ['3', '2', '1']);
+  at(20);
+  assert.equal(guide.phase, 'rest');
+
+  guide.prepared = true;
+  guide.skipRest();
+  spoken.length = 0;
+  at(8);
+  assert.equal(guide.phase, 'switch');
+  assert.equal(spoken.at(-1), '2。反対側へ。');
+});
+
+test('continueAfterPain drops remaining sets and side pairs, and cooldownOnly jumps to cooldown', async t => {
+  globalThis.matchMedia = () => ({matches:false});
+  globalThis.requestAnimationFrame = () => {};
+  globalThis.document = {hidden:false};
+  globalThis.window = {};
+  t.after(() => {
+    for (const key of ['matchMedia','requestAnimationFrame','document','window']) delete globalThis[key];
+  });
+  const {Guide} = await import('../guide.js?v=33');
+  const rows = [
+    {id:'hiit-right-side-plank-hold', seconds:20, rest:0},
+    {id:'hiit-left-side-plank-hold', seconds:20, rest:10},
+    {id:'squat', reps:4, rest:20},
+    {id:'hiit-right-side-plank-hold', seconds:20, rest:20},
+    {id:'slow-march', seconds:45, rest:10}
+  ];
+  const guide = new Guide({name:'テスト', rows:structuredClone(rows)},
+    {...defaultSettings, voice:false, known:rows.map(r => r.id)},
+    {save(){}, render(){}, finish(){}});
+  t.after(() => clearInterval(guide.interval));
+  guide.warmed = true;
+  guide.begin();
+  guide.pain();
+  assert.deepEqual(guide.remainingAfterPain().map(r => r.id), ['squat', 'slow-march']);
+  assert.deepEqual(guide.remainingAfterPain({cooldownOnly:true}).map(r => r.id), ['slow-march']);
+
+  const outcome = guide.continueAfterPain();
+  assert.equal(outcome.removedCount, 2);
+  assert.equal(guide.row.id, 'squat');
+  assert.deepEqual(guide.plan.rows.slice(guide.index).map(r => r.id), ['squat', 'slow-march']);
+
+  const guideCool = new Guide({name:'テスト2', rows:structuredClone(rows)},
+    {...defaultSettings, voice:false, known:rows.map(r => r.id)},
+    {save(){}, render(){}, finish(){}});
+  t.after(() => clearInterval(guideCool.interval));
+  guideCool.warmed = true;
+  guideCool.begin();
+  guideCool.pain();
+  guideCool.continueAfterPain({cooldownOnly:true});
+  assert.equal(guideCool.row.id, 'slow-march');
 });

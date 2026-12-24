@@ -4,7 +4,7 @@ import {exercises, frames, levels, zones} from '../catalog.js?v=17';
 import {curatedSource, evidence, references} from '../evidence.js?v=17';
 import {allowed, alternatives, defaultSettings, estimate, generate, validate} from '../planner.js?v=23';
 import {hiitExercises, hiitSubgroups} from '../hiit-library.js?v=3';
-import {filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from '../workout-view.js?v=16';
+import {filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, planPrepSummary, recentTrainingContext, trainingTypes, unavailableReason, weeklyActivity, workoutBreakdown} from '../workout-view.js?v=18';
 
 test('previous exercise record uses the last set in the newest matching session', () => {
   const older = {row:{id:'squat',reps:8},status:'done',rating:'easy'};
@@ -254,4 +254,40 @@ test('recentTrainingContext suggests recovery after heavy regional sessions or p
   const oldCtx = recentTrainingContext(old, now);
   assert.deepEqual(oldCtx.recentIds, []);
   assert.equal(oldCtx.message, '');
+});
+
+test('planPrepSummary reports equipment, posture flow, and floor space requirement', () => {
+  const standing = planPrepSummary([
+    {id:'march', seconds:45, rest:0},
+    {id:'wall-push', reps:4, rest:20},
+    {id:'slow-march', seconds:45, rest:10}
+  ]);
+  assert.deepEqual(standing.gear, ['wall']);
+  assert.equal(standing.needsFloor, false);
+  assert.ok(standing.postureFlow.includes('マット不要'));
+
+  const mixed = planPrepSummary([
+    {id:'march', seconds:45, rest:0},
+    {id:'band-open', reps:4, rest:20},
+    {id:'back-breathe', seconds:45, rest:10}
+  ]);
+  assert.deepEqual(mixed.gear, ['band']);
+  assert.equal(mixed.needsFloor, true);
+  assert.ok(mixed.postureFlow.includes('立位 → 仰向け'));
+});
+
+test('unavailableReason explains why library exercises are excluded under current settings', () => {
+  const stepUp = libraryExercise('step-up');
+  const reason = unavailableReason(stepUp, {...defaultSettings, level:0, gear:[]});
+  assert.ok(reason.includes('負荷「軽め」以上'));
+  assert.ok(reason.includes('踏み台'));
+
+  const wallPush = libraryExercise('wall-push');
+  const blockedReason = unavailableReason(wallPush, {...defaultSettings, blocked:['shoulder']});
+  assert.ok(blockedReason.includes('肩・上腕'));
+
+  const excludedReason = unavailableReason(wallPush, {...defaultSettings, excluded:['wall-push']});
+  assert.ok(excludedReason.includes('除外設定中'));
+
+  assert.equal(unavailableReason(wallPush, defaultSettings), '');
 });

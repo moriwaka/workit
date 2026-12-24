@@ -1,9 +1,9 @@
 import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=21';
 import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=29';
-import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound} from './media.js?v=27';
-import {Guide} from './guide.js?v=32';
+import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound, requestWakeLock, releaseWakeLock} from './media.js?v=28';
+import {Guide} from './guide.js?v=33';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';
-import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, recentTrainingContext, trainingTypes, weeklyActivity, workoutBreakdown} from './workout-view.js?v=17';
+import {defaultLibraryFilters, exerciseTypes, filterExercises, latestExerciseResults, libraryExercise, libraryGear, libraryPoses, planPrepSummary, recentTrainingContext, trainingTypes, unavailableReason, weeklyActivity, workoutBreakdown} from './workout-view.js?v=18';
 import {hiitGroups, hiitSubgroups} from './hiit-library.js?v=5';
 
 const app = document.querySelector('#app');
@@ -126,13 +126,13 @@ function sourceLink(key, text) {
   return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(text ?? label)}</a>`;
 }
 
-function description(item, {compact = false} = {}) {
+function description(item, {compact = false, hideCue = false} = {}) {
   const entry = evidence[item.id];
   const sources = entry.refs.filter(key=>key!==curatedSource[item.id]).map(key => '<li>'+sourceLink(key)+'</li>').join('');
   const metadata = `<p class="subtle"><strong>主に使う・伸ばす部位</strong>　${escape(entry.target)}</p>
     <p class="subtle"><strong>強度の目安</strong>　${escape(intensity[item.type])}</p>`;
   return `<ol>${item.steps.map(step => `<li>${escape(step)}</li>`).join('')}</ol>
-    <p class="alert">${escape(item.cue)}</p>
+    ${hideCue ? '' : `<p class="alert">${escape(item.cue)}</p>`}
     ${compact ? '' : metadata}
     ${entry.demo ? `<p class="demo-reference">${sourceLink(entry.demo,'参考イラストを開く（外部サイト）')}</p>` : ''}
     <details class="move-sources"><summary>${compact ? '部位・強度・参考資料' : '種目名・参考資料'}</summary>
@@ -268,6 +268,7 @@ function planMarkup(showRoutine) {
   const labels = setLabels(plan.rows);
   const breakdown = workoutBreakdown(plan.rows);
   const planInfo = summarizePlan(plan.rows, plan.options, data.settings);
+  const prep = planPrepSummary(plan.rows);
   const previousResults = latestExerciseResults(data.history);
   const needsRefresh = planNeedsRefresh();
   const unavailable = validPlan() ? '' : 'disabled';
@@ -326,6 +327,7 @@ function planMarkup(showRoutine) {
         </div>
         <dl class="insight-meta">
           <div><dt>活用する道具</dt><dd>${escape(usedGearText)}</dd></div>
+          <div><dt>姿勢の流れ</dt><dd>${escape(prep.postureFlow)}</dd></div>
           <div><dt>本編の強度内訳</dt><dd>${escape(levelMix || '—')}</dd></div>
         </dl>
       </div>
@@ -344,9 +346,12 @@ function planMarkup(showRoutine) {
           ? `前回 ${statusLabels[previous.status]}${previous.rating ? ` · ${ratingLabels[previous.rating]}` : ''}（予定 ${duration(previous.row)}）`
           : '';
         const gearTags = item.gear.map(key => `<span class="gear-tag">${escape(gear[key])}</span>`).join('');
+        const adj = data.settings.adjustments[row.id] || 0;
+        const adjTag = kind === 'main' && adj ? `<span class="adjust-tag">調整 ${adj > 0 ? `+${adj}` : adj}</span>` : '';
         const levelTag = kind === 'main' ? ` · ${levels[item.level]}` : '';
-        return `<div class="routine-row"><div><button type="button" class="move-name" data-action="preview" data-value="${row.id}" aria-haspopup="dialog">${escape(item.name)}${set}</button>${gearTags}
-          <div class="move-meta">${libraryPoses[item.pose]}${levelTag}${item.sides ? ` · 左右の切り替え ${sideSwitchSeconds}秒` : ''}${index ? ` · 前に休憩 ${row.rest}秒` : ''}</div>
+        const targetTag = kind === 'main' && evidence[row.id]?.target ? ` · ${evidence[row.id].target}` : '';
+        return `<div class="routine-row"><div><button type="button" class="move-name" data-action="preview" data-value="${row.id}" aria-haspopup="dialog">${escape(item.name)}${set}</button>${gearTags}${adjTag}
+          <div class="move-meta">${libraryPoses[item.pose]}${levelTag}${escape(targetTag)}${item.sides ? ` · 左右の切り替え ${sideSwitchSeconds}秒` : ''}${index ? ` · 前に休憩 ${row.rest}秒` : ''}</div>
           ${previousLabel ? `<div class="move-meta">${previousLabel}</div>` : ''}</div>
           <span class="badge">${duration(row)}</span>${button('差し替え','replace','small',index, `aria-label="${escape(item.name)}${set}を差し替え" ${refreshDisabled}`)}</div>`;
       }).join('')}</section>`).join('')}
@@ -449,7 +454,8 @@ function updateLibraryResults() {
   document.querySelector('#library-empty').hidden = Boolean(matches.length);
   document.querySelector('#library-results').innerHTML = matches.map(item=> {
     const equipment = `${libraryEquipment(item)} · ${levels[item.level]}${item.jumps ? ' · ジャンプあり' : ''}`;
-    const availability = item.available ? '' : '<span class="library-meta">現在の設定では対象外</span>';
+    const reason = item.available ? '' : unavailableReason(item, data.settings, {type, noJump});
+    const availability = reason ? `<span class="library-meta library-unavailable">${escape(reason)}</span>` : '';
     return `<tr><th scope="row">
       <button type="button" class="move-name" data-action="preview-library" data-value="${item.id}" aria-haspopup="dialog" aria-label="${escape(item.name)}の動きを確認">${escape(item.name)}</button>
       <span class="library-meta">${hiitGroups[item.group]} · ${escape(item.target)}</span>
@@ -490,11 +496,14 @@ function renderHistory() {
   </section>
   ${entries.length ? `<table class="data-table history-table" aria-labelledby="history-title">
     <thead><tr><th scope="col">メニュー・日時</th><th scope="col">運動時間</th><th scope="col">結果</th></tr></thead>
-    <tbody>${entries.map(entry => `<tr><th scope="row">
+    <tbody>${entries.map(entry => {
+      const hadPain = entry.results.some(res => res.status === 'pain');
+      return `<tr><th scope="row">
       <button type="button" class="move-name" data-action="history-detail" data-value="${escape(entry.id)}" aria-haspopup="dialog" aria-describedby="history-date-${escape(entry.id)}">${escape(entry.name)}</button>
       <time class="subtle history-meta" id="history-date-${escape(entry.id)}" datetime="${escape(entry.date)}">${formatDate(entry.date)}</time></th>
       <td>${humanTime(entry.active)}</td>
-      <td>${entry.ended ? '途中終了' : '終了'}${entry.rating ? `<span class="subtle history-meta">${ratingLabels[entry.rating]}</span>` : ''}</td></tr>`).join('')}
+      <td>${entry.ended ? '途中終了' : '終了'}${hadPain ? ' <span class="badge pain-badge">痛み停止あり</span>' : ''}${entry.rating ? `<span class="subtle history-meta">${ratingLabels[entry.rating]}</span>` : ''}</td></tr>`;
+    }).join('')}
     </tbody></table>` : '<div class="empty"><p>トレーニングの記録はまだありません。</p><a class="btn" href="#plan">メニュー作成へ</a></div>'}</div></section>`;
 }
 
@@ -560,8 +569,14 @@ function renderSafety() {
     </ul></article></section>`;
 }
 
+function syncWakeLock() {
+  if (session && !session.paused && session.phase !== 'pain' && !document.hidden) requestWakeLock();
+  else releaseWakeLock();
+}
+
 function renderGuide(focus=false) {
   if (!session) return;
+  syncWakeLock();
   const guide = session;
   const item = guide.exercise;
   const next = guide.plan.rows[guide.index+1];
@@ -569,6 +584,7 @@ function renderGuide(focus=false) {
   const nextSet = next && setLabels(guide.plan.rows)[guide.index+1];
   const preview = ['preview','rest','waiting'].includes(guide.phase);
   const resting = guide.phase==='rest';
+  const switching = guide.phase==='switch';
   const pain = guide.phase==='pain';
   const exerciseName = escape(item.name) + (guide.setLabel ? ` · ${guide.setLabel}` : '');
   const stage = {
@@ -576,39 +592,73 @@ function renderGuide(focus=false) {
     switch:'反対側に切り替え', work:'運動中', pain:'痛みで停止中'
   }[guide.phase];
   const banner = guide.paused ? `一時停止中 · ${stage}` : stage;
+  const sideBadge = item.sides && (guide.phase==='work' || switching)
+    ? `<span class="side-pill">${switching ? '次は 2側目（反対側）' : guide.firstSide ? '1側目（片側）' : '2側目（反対側）'}</span>`
+    : '';
   const step = `${guide.index}:${guide.phase}`;
   const moved = app.querySelector('.guide-grid')?.dataset.step!==step;
 
   let primary = '';
+  let secondary = '';
   if (pain) primary = button('トレーニングを終了','guide-end','danger');
   else if (guide.paused) primary = button('再開','resume','primary');
+  else if (guide.phase==='preview' && !guide.known) primary = button('動きを確認して開始','ack-begin','primary');
   else if (preview && !guide.known) primary = button('動きがわかった','ack','primary');
   else if (preview && guide.isMain && !guide.warmed) primary = button('準備運動を済ませた','confirm-warm','primary');
   else if (preview && guide.needsPreparation) primary = button('準備できた','guide-ready','primary');
   else if (guide.phase==='preview') primary = button('運動を開始','begin','primary');
+  else if (resting) primary = button('今すぐ開始','skip-rest','primary');
   else if (guide.phase==='work' && guide.row.reps) primary = button(guide.firstSide ? '片側を終えた' : '完了','done','primary');
 
+  if (!pain && !guide.paused && resting) {
+    secondary = button('休憩 +15秒','extend-rest','',15,guide.limit>=180 ? 'disabled' : '');
+  }
+
+  const remainingAfterPain = pain ? guide.remainingAfterPain() : [];
+  const cooldownAfterPain = pain && item.type !== 'cool' ? guide.remainingAfterPain({cooldownOnly:true}) : [];
   const fixedControls = pain
-    ? primary + (next ? button('症状が落ち着いたので次の種目へ','pain-skip') : '')
-    : `<div class="guide-action-row">${primary}
+    ? primary
+      + (cooldownAfterPain.length ? button('無理せずクールダウンへ','pain-cooldown') : '')
+      + (remainingAfterPain.length ? button('症状が落ち着いたので次の種目へ','pain-skip') : '')
+    : `<div class="guide-action-row">${primary}${secondary}
         ${guide.paused ? '' : button('一時停止','pause',primary ? '' : 'primary')}</div>
       <div class="guide-action-row">
         ${button('スキップ','skip-dialog','','','aria-haspopup="dialog"')}
         ${button('痛みで停止','guide-pain','danger')}</div>`;
+
+  const statusClasses = [
+    'guide-status',
+    resting ? 'is-rest' : '',
+    switching ? 'is-switch' : '',
+    guide.paused ? 'is-paused' : '',
+    pain ? 'is-pain' : ''
+  ].filter(Boolean).join(' ');
+  const prepText = preview && guide.needsPreparation
+    ? `<p class="guide-prep"><strong>次の準備：</strong>${escape(guide.preparationDetails.join(' / '))}。できたら「準備できた」を押してください。</p>`
+    : '';
+  const targetText = !pain && evidence[item.id]?.target
+    ? `<p class="guide-target"><strong>意識する部位</strong>${escape(evidence[item.id].target)}</p>`
+    : '';
+  const cueText = !pain
+    ? `<p class="guide-cue"><strong>フォームの要点</strong>${escape(item.cue)}</p>`
+    : '';
 
   app.innerHTML = `<header class="guide-head"><h1>${guide.phaseLabel} <span>${guide.index+1} / ${guide.plan.rows.length}</span></h1><div class="inline">
     ${document.fullscreenEnabled ? button(document.fullscreenElement ? '全画面を閉じる' : '全画面','fullscreen','small','',`aria-pressed="${Boolean(document.fullscreenElement)}"`) : ''}
     ${button('終了','guide-end-dialog','small')}</div></header>
     <progress class="progress" value="${guide.index}" max="${guide.plan.rows.length}" aria-label="トレーニングの進行"></progress>
     <div class="guide-grid" data-step="${step}">
-      <section class="guide-status${resting ? ' is-rest' : ''}${pain ? ' is-pain' : ''}" aria-labelledby="guide-stage">
-        <p class="mini" id="guide-stage" tabindex="-1">${banner}</p>
+      <section class="${statusClasses}" aria-labelledby="guide-stage">
+        <div class="guide-stage-row"><p class="mini" id="guide-stage" tabindex="-1">${banner}</p>${sideBadge}</div>
         <h2>${resting || guide.phase==='waiting' ? '<span class="next-prefix">次は </span>' : ''}${exerciseName}</h2>
         <p class="subtle">${details(item)} · ${duration(guide.row)}</p>
-        ${guide.isTiming ? `<div class="scores"><span class="clock" id="count" role="timer"></span><span id="count-caption">${resting ? '休憩の残り時間' : ''}</span></div>` : ''}
-        ${pain ? '<p class="alert">運動を止めてください。強い痛み、胸の痛み、めまいなどがある場合は、セッションを終了してください。</p>' : ''}
+        ${guide.isTiming ? `<div class="scores"><span class="clock" id="count" role="timer"></span><span id="count-caption">${resting ? '休憩の残り時間' : ''}</span></div>
+        <div class="step-meter" aria-hidden="true"><span id="step-bar"></span></div>` : ''}
+        ${pain ? '<p class="alert">運動を止めてください。強い痛み、胸の痛み、めまいなどがある場合は、セッションを終了してください。続行する場合、この種目の残りセットや反対側は自動的にスキップします。</p>' : ''}
         ${preview && guide.isMain && !guide.warmed ? '<p class="alert">本編へ進む前に準備運動を済ませてください。</p>' : ''}
-        ${preview && guide.needsPreparation ? '<p class="guide-prep">姿勢や道具を変えたら「準備できた」を押してください。</p>' : ''}
+        ${prepText}
+        ${targetText}
+        ${cueText}
         ${!pain && !preview && next ? `<div class="guide-next"><span class="mini">次の種目</span>
           <p>${escape(nextItem.name)}${nextSet ? ` · ${nextSet}` : ''}</p>
           <span class="subtle">休憩 ${next.rest}秒${item.pose!==nextItem.pose ? ` · ${libraryPoses[nextItem.pose]}へ` : ''}</span>
@@ -617,7 +667,7 @@ function renderGuide(focus=false) {
       ${pain ? '' : diagram(item,item.sides && !guide.firstSide)}
       ${pain ? '' : `<section class="guide-copy" aria-label="動き方">
         <h3>動き方</h3>
-        ${description(item,{compact:true})}
+        ${description(item,{compact:true,hideCue:true})}
       </section>`}
     </div>
     <div class="guide-actions" role="group" aria-label="運動中の操作"><div>${fixedControls}</div></div>`;
@@ -646,6 +696,7 @@ function updateClock() {
   const count = document.querySelector('#count');
   if (!count || !session) return;
   const caption = document.querySelector('#count-caption');
+  const bar = document.querySelector('#step-bar');
   const inWork = session.phase === 'work';
   const split = session.exercise.sides;
   const side = split ? session.firstSide ? '片側 · ' : '反対側 · ' : '';
@@ -653,10 +704,12 @@ function updateClock() {
     const total = session.row.reps / (split ? 2 : 1);
     const reps = Math.min(total, Math.floor(session.elapsed/repSeconds));
     count.textContent = `${reps} / ${total}`;
-    caption.textContent = reps === total && !session.firstSide ? '終えたら「完了」' : side + '回数の目安';
+    caption.textContent = reps === total && !session.firstSide ? '終えたら「完了」' : side + '回数の目安（ゆっくり1回約4秒）';
+    if (bar) bar.style.width = `${Math.min(100, (session.elapsed / Math.max(1, session.limit)) * 100)}%`;
   } else if (session.isTiming) {
     count.textContent = clock(Math.max(0,Math.ceil(session.limit-session.elapsed)));
     if (session.phase!=='rest') caption.textContent = inWork ? side + '運動の残り時間' : '切り替えの残り時間';
+    if (bar) bar.style.width = `${Math.max(0, Math.min(100, ((session.limit - session.elapsed) / Math.max(1, session.limit)) * 100))}%`;
   } else {
     count.textContent = '';
     caption.textContent = '';
@@ -676,15 +729,24 @@ function recommendations(entry) {
   const pain = painIds.size > 0;
   for (const id of painIds) {
     if (!s.excluded.includes(id)) {
-      adjustments.push({kind:'exclude', key:id, label:`${exercises[id].name}を今後のメニューから除外する（痛みで停止）`});
+      adjustments.push({kind:'exclude', key:id, checked:true, label:`${exercises[id].name}を今後のメニューから除外する（痛みで停止）`});
     }
   }
+  const painZones = new Set();
+  for (const id of painIds) {
+    for (const zone of exercises[id].load) {
+      if (!s.blocked.includes(zone)) painZones.add(zone);
+    }
+  }
+  for (const zone of painZones) {
+    adjustments.push({kind:'block', key:zone, checked:false, label:`「${zones[zone]}」を負荷を避ける部位に追加する（任意）`});
+  }
   if (entry.rating === 'hard' && s.level > 0) {
-    adjustments.push({key:'level',value:s.level-1,label:`全体の強度を「${levels[s.level-1]}」へ`});
+    adjustments.push({key:'level',value:s.level-1,checked:true,label:`全体の強度を「${levels[s.level-1]}」へ`});
   }
   if (entry.rating === 'easy' && s.level < levels.length-1 && !entry.ended && !pain
     && entry.results.every(result => result.status === 'done' && result.rating !== 'hard')) {
-    adjustments.push({key:'level',value:s.level+1,label:`全体の強度を「${levels[s.level+1]}」へ`});
+    adjustments.push({key:'level',value:s.level+1,checked:true,label:`全体の強度を「${levels[s.level+1]}」へ`});
   }
   const ratings = new Map();
   for (const result of entry.results) {
@@ -698,48 +760,70 @@ function recommendations(entry) {
     if (rating === 'easy' && (pain || entry.ended || entry.rating === 'hard')) continue;
     const old = s.adjustments[key] || 0;
     const value = Math.max(-2,Math.min(2,old + (rating === 'easy' ? 1 : -1)));
-    if (value !== old) adjustments.push({key,value,label:exercises[key].name + (value < old ? 'の回数・時間を減らし、休憩を延ばす' : 'の回数・時間を少し増やす')});
+    if (value !== old) adjustments.push({key,value,checked:true,label:exercises[key].name + (value < old ? 'の回数・時間を減らし、休憩を延ばす' : 'の回数・時間を少し増やす')});
   }
-  if (!adjustments.length && entry.rating === 'hard' && s.level === 0) {
+  const hasLoadChange = adjustments.some(item => item.kind !== 'exclude' && item.kind !== 'block');
+  if (!hasLoadChange && entry.rating === 'hard' && s.level === 0) {
     for (const key of new Set(entry.results.filter(result => result.status === 'done'
       && isMainType(exercises[result.row.id].type)).map(result => result.row.id))) {
       const old = s.adjustments[key] || 0;
-      if (old > -2) adjustments.push({key,value:old-1,label:exercises[key].name+'の負荷を下げる'});
+      if (old > -2) adjustments.push({key,value:old-1,checked:true,label:exercises[key].name+'の負荷を下げる'});
+    }
+  }
+  if (!hasLoadChange && entry.rating === 'easy' && s.level === levels.length-1 && !entry.ended && !pain
+    && entry.results.every(result => result.status === 'done' && result.rating !== 'hard')) {
+    for (const key of new Set(entry.results.filter(result => result.status === 'done'
+      && isMainType(exercises[result.row.id].type)).map(result => result.row.id))) {
+      const old = s.adjustments[key] || 0;
+      if (old < 2) adjustments.push({key,value:old+1,checked:true,label:exercises[key].name+'の回数・時間を少し増やす'});
     }
   }
   return adjustments;
 }
 
-function ratingSelect(value, key, label) {
-  return `<label class="stack"><span>${escape(label)}</span><select name="${key}">
-    <option value="">未選択</option>${Object.entries(ratingLabels).map(([id,text]) => `<option value="${id}" ${id===value?'selected':''}>${text}</option>`).join('')}
-    </select></label>`;
+const ratingHints = {easy:'まだ余裕がある', okay:'ちょうどいい負荷', hard:'かなりきつい'};
+
+function ratingChips(value, key, label, {compact = false} = {}) {
+  const items = Object.entries(ratingLabels).map(([id,text]) =>
+    `<label class="choice"><input type="radio" name="${key}" value="${id}" ${id===value ? 'checked' : ''}><span>${text}${compact ? '' : `<small>${ratingHints[id]}</small>`}</span></label>`
+  ).join('');
+  if (compact) {
+    return `<fieldset class="exercise-rating-row"><legend class="exercise-rating-name">${escape(label)}</legend><div class="rating-compact">${items}</div></fieldset>`;
+  }
+  return `<fieldset><legend>${escape(label)}</legend><div class="rating-choices">${items}</div></fieldset>`;
 }
 
 function renderSummary() {
   const entry = summary.entry;
   const completed = entry.results.filter(result=>result.status==='done').length;
+  const skipped = entry.results.filter(result=>result.status==='skipped' || result.status==='excluded').length;
   const hadPain = entry.results.some(result=>result.status==='pain');
+  const coachNote = hadPain ? ''
+    : entry.rating === 'okay' ? 'ちょうどよい負荷で取り組めました。無理のないこのペースを継続しましょう。'
+    : entry.rating === 'easy' ? '余裕をもって完了できました。下の提案を採用すると次回の強度を少し引き上げられます。'
+    : entry.rating === 'hard' ? 'しっかり追い込めました。水分補給と休息を取り、次回は下の調整で無理のない負荷に整えましょう。'
+    : '';
   app.innerHTML = `<section class="page"><div class="page-head"><h1>${entry.ended ? 'トレーニングを中断しました' : 'トレーニング終了'}</h1></div>
   <div class="stack"><section class="panel activity-overview">
     <h2>${escape(entry.name)}</h2>
     <dl class="activity-metrics">
       <div><dt>運動時間</dt><dd>${humanTime(entry.active)}</dd></div>
-      <div><dt>完了したステップ</dt><dd>${completed}件</dd></div>
+      <div><dt>完了したステップ</dt><dd>${completed} / ${entry.results.length}件</dd></div>
     </dl>
-    <p class="subtle">${summary.persisted ? '履歴に記録しました' : 'ブラウザに履歴を保存できませんでした'}</p>
+    <p class="subtle">${summary.persisted ? '履歴に記録しました' : 'ブラウザに履歴を保存できませんでした'}${skipped ? ` · スキップ ${skipped}件` : ''}</p>
   </section>
   ${hadPain ? '<p class="alert">痛みで停止した種目があります。強い痛み・腫れ・しびれが続く場合は運動を控え、医療機関や理学療法士にご相談ください。</p>' : ''}
-  <section class="panel stack feedback"><h2>きつさの記録 <span class="subtle">任意</span></h2>
-    ${ratingSelect(entry.rating,'rating','全体のきつさ')}
+  <section class="panel stack feedback"><h2>きつさの記録 <span class="subtle">1タップで記録・任意</span></h2>
+    ${ratingChips(entry.rating,'rating','全体のきつさ')}
+    ${coachNote ? `<p class="coach-note">${coachNote}</p>` : ''}
     ${completed ? `<details ${summary.expanded ? 'open' : ''}><summary>種目ごとのきつさ</summary>
-      <ul>${entry.results.map((result,index) => result.status === 'done'
-        ? `<li>${ratingSelect(result.rating,'result-'+index,exercises[result.row.id].name)}</li>`
-        : '').join('')}</ul></details>` : ''}
+      <div class="exercise-rating-list">${entry.results.map((result,index) => result.status === 'done'
+        ? ratingChips(result.rating,'result-'+index,exercises[result.row.id].name,{compact:true})
+        : '').join('')}</div></details>` : ''}
   </section>
   ${summary.proposals.length ? `<section class="panel stack"><h2>次回の負荷調整</h2>
     <p class="subtle">選んだ調整は、次に作るメニューに反映されます。</p>
-    <fieldset class="chips"><legend>採用する調整</legend>${summary.proposals.map((proposal,index) => checkbox(index,proposal.label,true,'proposal')).join('')}</fieldset>
+    <fieldset class="chips"><legend>採用する調整</legend>${summary.proposals.map((proposal,index) => checkbox(index,proposal.label,proposal.checked ?? true,'proposal')).join('')}</fieldset>
     <div>${button('選んだ調整を採用する','apply-proposals','primary')}</div></section>` : ''}
   <div class="actions"><a class="btn primary" href="#plan">メニューに戻る</a><a class="btn" href="#history">履歴を見る</a></div></div></section>`;
 }
@@ -801,6 +885,7 @@ function startSession() {
     finish:entry => {
       if (guideFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
       guideFullscreen = false;
+      releaseWakeLock();
       session = null;
       if (!entry.results.length) {
         summary = null;
@@ -817,17 +902,23 @@ function startSession() {
 
 function replaceDialog(index) {
   const current = plan.rows[index];
+  const currentItem = exercises[current.id];
   const partnerId = sidePartner(current.id);
   const isPaired = Boolean(partnerId && plan.rows.some((row, i) => i !== index && row.id === partnerId));
   const swapOptions = {...plan.options};
   delete swapOptions.level;
   delete swapOptions.gear;
   const swaps = alternatives(plan.rows,index,swapOptions,data.settings);
-  openDialog(`<h2>種目を差し替える</h2>${isPaired ? '<p class="subtle">左右の種目をセットで差し替えます。</p>' : ''}<div class="stack">
+  openDialog(`<h2>種目を差し替える</h2>
+    <p class="replace-current">現在：<strong>${escape(currentItem.name)}</strong>（${escape(evidence[current.id].target)} · ${levels[currentItem.level]} · ${libraryPoses[currentItem.pose]}）</p>
+    ${isPaired ? '<p class="subtle">左右の種目をセットで差し替えます。</p>' : ''}<div class="stack">
     ${swaps.length ? swaps.map(row => {
+      const item = exercises[row.id];
       const pairNote = sidePartner(row.id) ? '（左右セット）' : '';
-      return `<div class="list-card"><div><strong>${escape(exercises[row.id].name)}${pairNote}</strong><p class="subtle">${details(exercises[row.id])} · ${duration(row)}</p></div>
-      <div>${button('この種目に変更','swap','small',`${index}:${row.id}`,`aria-label="${escape(exercises[row.id].name)}${pairNote}に変更"`)}</div></div>`;
+      return `<div class="list-card"><div><strong>${escape(item.name)}${pairNote}</strong>
+      <p class="subtle">${exerciseTypes[item.type]} · ${levels[item.level]} · ${escape(evidence[row.id].target)} · ${details(item)} · ${duration(row)}</p>
+      <p class="replace-summary">${escape(item.steps[0])}</p></div>
+      <div>${button('この種目に変更','swap','small',`${index}:${row.id}`,`aria-label="${escape(item.name)}${pairNote}に変更"`)}</div></div>`;
     }).join('') : '<p>現在の姿勢・道具・負荷の条件に合う差し替え候補がありません。</p>'}</div>
     <div class="actions end">${button('閉じる','close')}</div>`);
 }
@@ -913,7 +1004,7 @@ app.addEventListener('change',async event => {
     summary.proposals = recommendations(summary.entry);
     summary.persisted = save();
     renderSummary();
-    app.querySelector(`select[name="${input.name}"]`)?.focus();
+    app.querySelector(`input[name="${input.name}"][value="${input.value}"]`)?.focus();
   }
 });
 app.addEventListener('input',event => {
@@ -1017,10 +1108,13 @@ document.addEventListener('click',event => {
     case 'preview-library': {
       const item = action==='preview-library' ? libraryExercise(value) : exercises[value];
       const type = action==='preview-library' ? trainingTypes[item.type] : exerciseTypes[item.type];
+      const unavailable = action==='preview-library'
+        ? unavailableReason(item, data.settings, {type: libraryFilters.type, noJump: libraryFilters.noJump})
+        : '';
       openDialog(`<header class="preview-head">
-        <div><h2 tabindex="-1" autofocus>${escape(item.name)}</h2><p class="subtle">${[type,details(item)].filter(Boolean).join(' · ')}</p></div>
+        <div><h2 tabindex="-1" autofocus>${escape(item.name)}</h2><p class="subtle">${[type,details(item),levels[item.level]].filter(Boolean).join(' · ')}</p></div>
         ${button('閉じる','close','small')}
-        </header>${diagram(item)}${description(item)}`,{dismissOnBackdrop:action==='preview-library'});
+        </header>${unavailable ? `<p class="alert">現在の設定ではメニューに含まれません（${escape(unavailable)}）。<a href="#settings">設定を確認</a></p>` : ''}${diagram(item)}${description(item)}`,{dismissOnBackdrop:action==='preview-library'});
       initDiagrams(dialog);
       break;
     }
@@ -1083,16 +1177,31 @@ document.addEventListener('click',event => {
       if (action==='delete-history') document.querySelector('#history-title')?.focus();
       break;
     }
-    case 'start-dialog':
+    case 'start-dialog': {
       if (!validPlan()) { snackbar('姿勢・道具・部位の条件に合うメニューに作り直してください。'); break; }
-      openDialog(`<h2>運動を始める前に</h2><p>体調・足元・使う道具を確認しましょう。胸の痛み、めまい、強い痛みを感じたらすぐに中止してください。</p>
+      const prep = planPrepSummary(plan.rows);
+      const gearText = prep.gear.length ? prep.gear.map(key => gear[key]).join('・') : '道具なし（自重のみ）';
+      const spaceText = prep.needsFloor ? '床に横になれるスペース（ヨガマット等があると安心）' : '立って動けるスペース（マット不要）';
+      const voiceText = s.voice && s.volume > 0 ? 'オン（画面と音声・合図音で案内）' : 'オフ（画面表示のみで進行）';
+      openDialog(`<h2>運動を始める前に</h2><p>体調・足元を確認しましょう。胸の痛み、めまい、強い痛みを感じたらすぐに中止してください。</p>
+        <dl class="prep-checklist" aria-label="今回の準備">
+          <div><dt>所要時間</dt><dd>約${humanTime(estimate(plan.rows))}</dd></div>
+          <div><dt>使う道具</dt><dd>${escape(gearText)}</dd></div>
+          <div><dt>スペース</dt><dd>${escape(spaceText)}</dd></div>
+          <div><dt>音声案内</dt><dd>${escape(voiceText)}</dd></div>
+        </dl>
         ${s.known.length ? '' : `<details open><summary>運動中の注意</summary>${safetyContent}</details>`}
         <div class="actions end">${button('戻る','close')}${button('確認してガイドを開く','start','primary')}</div>`);
       break;
+    }
     case 'start': startSession(); break;
     case 'ack': session?.acknowledge(); break;
+    case 'ack-begin': session?.acknowledgeAndBegin(); break;
     case 'begin': session?.begin(); break;
     case 'guide-ready': session?.confirmPreparation(); break;
+    case 'extend-rest':
+      if (session?.extendRest(Number(value) || 15)) snackbar('休憩を15秒延ばしました。');
+      break;
     case 'pause': session?.pause(); break;
     case 'resume': session?.resume(); break;
     case 'done': session?.complete(); break;
@@ -1137,7 +1246,15 @@ document.addEventListener('click',event => {
       save();
       renderSettings();
       break;
-    case 'pain-skip': session?.advance('pain',true); break;
+    case 'pain-skip': {
+      const outcome = session?.continueAfterPain();
+      if (outcome?.removedCount) snackbar('同じ種目の残りセット・反対側を安全のためスキップしました。');
+      break;
+    }
+    case 'pain-cooldown':
+      session?.continueAfterPain({cooldownOnly:true});
+      snackbar('本編を切り上げ、クールダウンへ進みます。');
+      break;
     case 'guide-end-dialog':
       session?.pause();
       confirmDialog('トレーニングを終了する','ここまでの実施内容が履歴に残ります。「キャンセル」のあとで再開できます。','guide-end','','終了する');
@@ -1158,6 +1275,8 @@ document.addEventListener('click',event => {
         const proposal = summary.proposals[Number(input.value)];
         if (proposal.kind === 'exclude') {
           if (!s.excluded.includes(proposal.key)) s.excluded.push(proposal.key);
+        } else if (proposal.kind === 'block') {
+          if (!s.blocked.includes(proposal.key)) s.blocked.push(proposal.key);
         } else if (proposal.key === 'level') s.level = proposal.value;
         else s.adjustments[proposal.key] = proposal.value;
       });
@@ -1165,7 +1284,7 @@ document.addEventListener('click',event => {
       summary.persisted = save();
       if (summary.persisted) snackbar('次回の条件と負荷に反映しました。');
       renderSummary();
-      app.querySelector('.feedback select')?.focus();
+      app.querySelector('.feedback input')?.focus();
       break;
     case 'test-voice':
       unlockSound();
@@ -1210,7 +1329,10 @@ document.addEventListener('fullscreenchange',()=> {
     control.setAttribute('aria-pressed',String(Boolean(document.fullscreenElement)));
   });
 });
-document.addEventListener('visibilitychange',() => { if (document.hidden) session?.pause(); });
+document.addEventListener('visibilitychange',() => {
+  if (document.hidden) session?.pause();
+  syncWakeLock();
+});
 document.addEventListener('keydown',event => {
   if (!session || dialog.open || event.repeat || event.altKey || event.ctrlKey || event.metaKey
     || event.target.closest('button,a,input,select,textarea,summary')) return;

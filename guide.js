@@ -1,6 +1,9 @@
-import {exercises, phases, isMainType} from './catalog.js?v=21';
-import {effort, repSeconds, setLabels, sideSwitchSeconds} from './planner.js?v=29';
-import {announce, silence} from './media.js?v=27';
+import {exercises, gear, phases, poses, isMainType} from './catalog.js?v=21';
+import {effort, repSeconds, setLabels, sidePartner, sideSwitchSeconds} from './planner.js?v=29';
+import {announce, silence} from './media.js?v=28';
+import {hiitPoses} from './hiit-library.js?v=5';
+
+const allPoses = {...poses, ...hiitPoses};
 
 export class Guide {
   constructor(plan, settings, callbacks) {
@@ -12,6 +15,7 @@ export class Guide {
     this.results = [];
     this.lastExercise = null;
     this.prepared = false;
+    this.restBonus = 0;
     this.firstSideTime = null;
     this.active = 0;
     this.offset = 0;
@@ -33,7 +37,7 @@ export class Guide {
   get firstSide() { return this.exercise.sides && this.firstSideTime === null; }
   get isMain() { return isMainType(this.exercise.type); }
   get limit() {
-    if (this.phase==='rest') return this.row.rest;
+    if (this.phase==='rest') return Math.min(180, this.row.rest + this.restBonus);
     if (this.phase==='switch') return sideSwitchSeconds;
     return effort(this.row) / (this.exercise.sides ? 2 : 1);
   }
@@ -42,6 +46,23 @@ export class Guide {
     return this.lastExercise.pose !== this.exercise.pose
       || this.lastExercise.gear.length !== this.exercise.gear.length
       || this.lastExercise.gear.some(tool=>!this.exercise.gear.includes(tool));
+  }
+  get preparationDetails() {
+    if (!this.needsPreparation) return [];
+    const notes = [];
+    if (this.lastExercise.pose !== this.exercise.pose) {
+      const from = allPoses[this.lastExercise.pose] ?? this.lastExercise.pose;
+      const to = allPoses[this.exercise.pose] ?? this.exercise.pose;
+      notes.push(`姿勢：${from} → ${to}へ`);
+    }
+    const addedGear = this.exercise.gear.filter(tool => !this.lastExercise.gear.includes(tool));
+    const removedGear = this.lastExercise.gear.filter(tool => !this.exercise.gear.includes(tool));
+    if (addedGear.length) {
+      notes.push(`道具：${addedGear.map(tool => gear[tool]).join('・')}を準備`);
+    } else if (removedGear.length) {
+      notes.push(`道具：${removedGear.map(tool => gear[tool]).join('・')}から離れる・外す`);
+    }
+    return notes;
   }
   get canBegin() {
     return this.known && !this.needsPreparation && (!this.isMain || this.warmed);
@@ -53,7 +74,9 @@ export class Guide {
   givePreview() {
     const intro = this.phase === 'rest' ? '休憩です。次は、' : '';
     const explanation = this.known ? '' : '。' + this.exercise.steps.join('') + this.exercise.cue;
-    const setup = this.needsPreparation ? '。姿勢や道具を確認し、準備できたらボタンを押してください。' : '';
+    const setup = this.needsPreparation
+      ? `。${this.preparationDetails.join('。')}。準備できたらボタンを押してください。`
+      : '';
     this.speak(intro + this.exercise.name + '。' + (this.setLabel ? this.setLabel + '。' : '') + this.doseText + explanation + setup,520);
   }
 
@@ -81,11 +104,31 @@ export class Guide {
     else this.callbacks.render(true);
   }
 
+  acknowledgeAndBegin() {
+    if (this.paused || this.phase !== 'preview') return;
+    if (!this.known) {
+      this.settings.known.push(this.row.id);
+      this.callbacks.save();
+    }
+    if (this.canBegin && !document.hidden) this.begin();
+    else this.callbacks.render(true);
+  }
+
   confirmPreparation() {
     if (this.paused || !['rest','waiting'].includes(this.phase) || !this.needsPreparation) return;
     this.prepared = true;
     if (this.phase==='waiting' && this.canBegin && !document.hidden) this.begin();
     else this.callbacks.render(true);
+  }
+
+  extendRest(seconds = 15) {
+    if (this.phase !== 'rest' || this.paused) return false;
+    const before = this.limit;
+    this.restBonus = Math.min(Math.max(0, 180 - this.row.rest), this.restBonus + seconds);
+    if (this.limit === before) return false;
+    this.lastCue = null;
+    this.callbacks.render(true);
+    return true;
   }
 
   begin() {
@@ -150,7 +193,7 @@ export class Guide {
         return;
       }
     } else if (this.firstSide && left<=0) {
-      this.switchSide();
+      this.switchSide(true);
       return;
     } else if (this.row.reps) {
       const total = this.row.reps / (this.exercise.sides ? 2 : 1);
@@ -165,10 +208,15 @@ export class Guide {
         this.complete();
         return;
       }
-      if (!this.exercise.sides && this.elapsed >= this.limit/2) {
-        if (this.row.id==='march') this.cue('pace','息が上がらない範囲で、いつもの歩くペースへ。',590);
-        if (this.row.id==='slow-march' || this.row.id==='cool-slide' || this.row.id==='cool-sit-ankles') {
+      if (left <= 3 && this.limit >= 8) {
+        this.cue('work-end'+left, String(left), 600);
+      } else if (this.elapsed >= this.limit/2 && left > 4) {
+        if (!this.exercise.sides && this.row.id==='march') {
+          this.cue('pace','息が上がらない範囲で、いつもの歩くペースへ。',590);
+        } else if (!this.exercise.sides && (this.row.id==='slow-march' || this.row.id==='cool-slide' || this.row.id==='cool-sit-ankles')) {
           this.cue('pace','動きを小さくして、もう少しゆっくり。',590);
+        } else if (this.isMain && this.limit >= 20) {
+          this.cue('halfway', this.exercise.held ? 'あと半分です。呼吸を止めずに保ちましょう。' : 'あと半分です。姿勢を保って続けましょう。', 590);
         }
       }
     }
@@ -182,17 +230,18 @@ export class Guide {
     this.speak(message,tone);
   }
 
-  switchSide() {
+  switchSide(reachedEnd=false) {
     this.firstSideTime = Math.min(this.elapsed,this.limit);
+    const repFinish = reachedEnd && this.row.reps ? `${this.row.reps / 2}。` : '';
     this.reset('switch',true);
-    this.cue('switch','反対側へ。',590);
+    this.cue('switch',`${repFinish}反対側へ。`,590);
     this.callbacks.render(true);
   }
 
   complete() {
     if (this.phase !== 'work' || this.paused) return;
     if (this.firstSide) {
-      this.switchSide();
+      this.switchSide(false);
       return;
     }
     if (this.exercise.type==='warm'
@@ -217,6 +266,7 @@ export class Guide {
       return;
     }
     this.prepared = false;
+    this.restBonus = 0;
     this.firstSideTime = null;
     this.reset('rest',true);
     this.givePreview();
@@ -229,6 +279,33 @@ export class Guide {
     this.record('pain');
     this.reset('pain');
     this.callbacks.render(true);
+  }
+
+  remainingAfterPain({cooldownOnly = false} = {}) {
+    const id = this.row.id;
+    const partner = sidePartner(id);
+    const blocked = new Set(partner ? [id, partner] : [id]);
+    return this.plan.rows.slice(this.index + 1).filter(row => {
+      if (blocked.has(row.id)) return false;
+      if (cooldownOnly) return exercises[row.id].type === 'cool';
+      return true;
+    });
+  }
+
+  continueAfterPain({cooldownOnly = false} = {}) {
+    if (this.phase !== 'pain') return null;
+    const id = this.row.id;
+    const partner = sidePartner(id);
+    const blocked = new Set(partner ? [id, partner] : [id]);
+    const removedCount = this.plan.rows.slice(this.index + 1).filter(row => blocked.has(row.id)).length;
+    this.plan.rows = this.plan.rows.filter((row, index) => {
+      if (index <= this.index) return true;
+      if (blocked.has(row.id)) return false;
+      if (cooldownOnly && exercises[row.id].type !== 'cool') return false;
+      return true;
+    });
+    this.advance('pain', true);
+    return {removedCount};
   }
 
   finish(ended=true) {

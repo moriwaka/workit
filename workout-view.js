@@ -1,6 +1,6 @@
-import {catalog, exercises, gear, isMainType, phases, poses, zones} from './catalog.js?v=21';
+import {catalog, exercises, gear, isMainType, levels, phases, poses, zones} from './catalog.js?v=21';
 import {curatedSource, evidence} from './evidence.js?v=18';
-import {allowed, effort, exerciseRegions, sideSwitchSeconds} from './planner.js?v=29';
+import {allowed, effort, exerciseRegions, protectiveZones, sideSwitchSeconds} from './planner.js?v=29';
 import {hiitExercises, hiitGroups, hiitPoses, hiitSubgroups} from './hiit-library.js?v=5';
 
 export function latestExerciseResults(history) {
@@ -152,4 +152,56 @@ export function filterExercises({
   return matches.map(item=>({...item,available:item.variants.some(variant=>
     (!type || variant.type===type) && allowed(variant,options,settings)
   )})).filter(item=>!availableOnly || item.available);
+}
+
+const standingOnlyPoses = new Set(['stand','chair']);
+
+export function planPrepSummary(rows) {
+  const gearSet = new Set();
+  const poseOrder = [];
+  let needsFloor = false;
+  for (const row of rows) {
+    const item = exercises[row.id];
+    if (!item) continue;
+    for (const key of item.gear) gearSet.add(key);
+    if (!poseOrder.includes(item.pose)) poseOrder.push(item.pose);
+    if (!standingOnlyPoses.has(item.pose)) needsFloor = true;
+  }
+  const postureLabels = poseOrder.map(pose => libraryPoses[pose] ?? pose);
+  const postureFlow = !postureLabels.length ? '—'
+    : !needsFloor ? `${postureLabels.join(' → ')}（マット不要）`
+    : `${postureLabels.join(' → ')}`;
+  return {
+    gear: [...gearSet],
+    poses: poseOrder,
+    needsFloor,
+    postureFlow
+  };
+}
+
+export function unavailableReason(item, settings, {type = '', noJump = false} = {}) {
+  const options = {poses:Object.keys(poses), noJump};
+  const variants = (item.variants ?? [item]).filter(variant => !type || variant.type === type);
+  if (!variants.length || variants.some(variant => allowed(variant, options, settings))) return '';
+  const sample = variants[0];
+  const reasons = [];
+  if (variants.every(variant => settings.excluded.includes(variant.id))) {
+    reasons.push('除外設定中');
+  }
+  if (noJump && variants.every(variant => variant.jumps)) {
+    reasons.push('ジャンプなし設定で対象外');
+  }
+  const minLevel = Math.min(...variants.map(variant => variant.level));
+  if (minLevel > settings.level) {
+    reasons.push(`負荷「${levels[minLevel]}」以上`);
+  }
+  const missingGear = sample.gear.filter(key => !settings.gear.includes(key));
+  if (missingGear.length) {
+    reasons.push(`道具（${missingGear.map(key => libraryGear[key]).join('・')}）が必要`);
+  }
+  const blocked = protectiveZones(sample).filter(zone => settings.blocked.includes(zone));
+  if (blocked.length) {
+    reasons.push(`保護部位（${blocked.slice(0,2).map(zone => zones[zone]).join('・')}${blocked.length > 2 ? 'ほか' : ''}）に該当`);
+  }
+  return reasons.join(' · ') || '現在の設定では対象外';
 }
