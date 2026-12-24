@@ -1,5 +1,5 @@
 import {poses, gear, zones, phases, levels, levelGuides, regions, goals, exercises, catalog, isMainType, seatedDiagrams, diagramStages, footGuides} from './catalog.js?v=21';
-import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=29';
+import {defaultSettings, ratingLabels, statusLabels, generate, estimate, alternatives, replaceRow, allowed, arrangePhasePostures, validate, repSeconds, explainPlan, summarizePlan, menuMinutes, setLabels, sidePartner, sideSwitchSeconds, selectedGoal, selectedTrainingTypes} from './planner.js?v=30';
 import {attachDiagram, setDiagramFrame, announce, voiceAvailable, silence, unlockSound, requestWakeLock, releaseWakeLock} from './media.js?v=28';
 import {Guide} from './guide.js?v=33';
 import {curatedSource, evidence, intensity, references} from './evidence.js?v=18';

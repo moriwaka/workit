@@ -1,5 +1,5 @@
 import {frames, seatedDiagrams, stepLayout, stepStages, heelDigFloor, diagramFloor, footGuides} from './catalog.js?v=21';
-import {sideSwitchSeconds} from './planner.js?v=29';
+import {sideSwitchSeconds} from './planner.js?v=30';
 
 const pink = '#ed865f';
 const purple = '#523290';

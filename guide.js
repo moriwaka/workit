@@ -1,5 +1,5 @@
 import {exercises, gear, phases, poses, isMainType} from './catalog.js?v=21';
-import {effort, repSeconds, setLabels, sidePartner, sideSwitchSeconds} from './planner.js?v=29';
+import {effort, repSeconds, setLabels, sidePartner, sideSwitchSeconds} from './planner.js?v=30';
 import {announce, silence} from './media.js?v=28';
 import {hiitPoses} from './hiit-library.js?v=5';
 

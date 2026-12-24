@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {catalog, exercises, goals, poses, purposes, frames, stepLayout, stepStages, heelDigFloor, heelDigStages, kneeRollStages, diagramFloor, footGuides} from '../catalog.js?v=20';
 import {curatedSource, evidence, intensity, references} from '../evidence.js?v=18';
-import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, protectiveZones, replaceRow, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=29';
+import {allowed, alternatives, arrangePhasePostures, defaultSettings, dose, estimate, floorChanges, generate, muscleOverlapCost, protectiveZones, replaceRow, sidePartner, summarizePlan, validate, explainPlan, setLabels} from '../planner.js?v=30';
 
 const defaultOptions = {purpose:'stretch', minutes:15, poses:Object.keys(poses)};
 const withinPhaseChanges = rows=>floorChanges(rows,{includePhaseBoundaries:false});
@@ -877,4 +877,54 @@ test('summarizePlan and explainPlan ignore orphaned single-side paired exercises
   const summary = summarizePlan([], options, settings);
   const wallNotice = summary.unusedGear.find(item => item.gear === 'wall');
   assert.equal(wallNotice?.reason, 'restricted');
+});
+
+test('muscleOverlapCost scores direct load, subgroup, and support fatigue accurately', () => {
+  assert.equal(muscleOverlapCost(exercises['wall-push'], exercises['calf']), 0);
+  assert.ok(muscleOverlapCost(exercises['hiit-air-squats'], exercises['hiit-predator-squats'])
+    > muscleOverlapCost(exercises['hiit-air-squats'], exercises['calf']));
+  assert.ok(muscleOverlapCost(exercises['hiit-right-side-plank-hold'], exercises['hiit-side-plank-crunches-right'])
+    > muscleOverlapCost(exercises['hiit-right-side-plank-hold'], exercises['hiit-superwoman-arm-raises']));
+  assert.ok(muscleOverlapCost(exercises['squat'], exercises['squat'])
+    > muscleOverlapCost(exercises['squat'], exercises['hiit-air-squats']));
+});
+
+test('generated workouts separate consecutive exercises loading the same muscles', () => {
+  const allPoses = Object.keys(poses);
+  const settings = {...defaultSettings, level:1, gear:['wall','step','band','chair']};
+  for (const goal of ['balance', 'upper', 'burn']) {
+    let seed = 7;
+    const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const rows = generate({goal, minutes:20, poses:allPoses, noJump:true}, settings, rng);
+    const main = rows.filter(row => ['strength','stretch','cardio'].includes(exercises[row.id].type));
+    let exactLoadPairs = 0;
+    let sameMovePairs = 0;
+    for (let i = 1; i < main.length; i++) {
+      const prev = exercises[main[i - 1].id];
+      const curr = exercises[main[i].id];
+      if (sidePartner(prev.id) === curr.id) continue;
+      if (prev.id === curr.id) sameMovePairs++;
+      const shared = curr.load.filter(z => prev.load.includes(z));
+      if (shared.length === curr.load.length && shared.length === prev.load.length && shared.length > 0) {
+        exactLoadPairs++;
+      }
+    }
+    assert.equal(sameMovePairs, 0, `${goal} should not repeat the same exercise back-to-back`);
+    assert.equal(exactLoadPairs, 0, `${goal} should avoid exact same muscle load back-to-back`);
+  }
+
+  // Substitutions prioritize candidates that avoid overlapping with adjacent main exercises.
+  const options = {goal:'balance', types:['strength'], minutes:15, poses:['stand'], noJump:true};
+  const swapRows = [
+    {id:'march', seconds:45, rest:0},
+    {id:'wall-slide', reps:6, rest:20},
+    {id:'squat', reps:6, rest:20},
+    {id:'hip-hinge', reps:6, rest:20},
+    {id:'slow-march', seconds:45, rest:10}
+  ];
+  const swaps = alternatives(swapRows, 2, options, {...defaultSettings, level:1, gear:['wall']});
+  const wallPushRank = swaps.findIndex(row => row.id === 'wall-push');
+  const airSquatRank = swaps.findIndex(row => row.id === 'hiit-air-squats');
+  assert.ok(wallPushRank >= 0 && airSquatRank >= 0);
+  assert.ok(wallPushRank < airSquatRank, 'upper-body swap should rank ahead of another quad/hip move between leg exercises');
 });

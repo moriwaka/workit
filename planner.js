@@ -19,8 +19,17 @@ export const statusLabels = {done:'完了', skipped:'スキップ', excluded:'�
 const regionKeys = Object.keys(regions);
 const regionSets = Object.fromEntries(regionKeys.map(key => [key, new Set(regionZones[key])]));
 const regionBits = Object.fromEntries(regionKeys.map((key, index) => [key, 1 << index]));
+const zoneKeys = Object.keys(zones);
+const zoneBits = Object.fromEntries(zoneKeys.map((key, index) => [key, 1 << index]));
 const gearKeys = Object.keys(gear);
 const gearBits = Object.fromEntries(gearKeys.map((key, index) => [key, 1 << index]));
+
+const bitCount = mask => {
+  let n = 0;
+  let x = mask;
+  while (x) { n += x & 1; x >>= 1; }
+  return n;
+};
 
 const exerciseRegionInfo = new Map(catalog.map(item => {
   const list = regionKeys.filter(key => item.load.some(zone => regionSets[key].has(zone)));
@@ -86,6 +95,40 @@ const protectiveZoneMap = new Map(catalog.map(item => {
 
 export function protectiveZones(exercise) {
   return protectiveZoneMap.get(exercise.id) ?? exercise.load;
+}
+
+const exerciseMuscleInfo = new Map(catalog.map(item => {
+  const loadMask = item.load.reduce((bits, zone) => bits | (zoneBits[zone] ?? 0), 0);
+  const fatigueMask = protectiveZones(item).reduce((bits, zone) => bits | (zoneBits[zone] ?? 0), 0);
+  const regionMask = exerciseRegionInfo.get(item.id)?.mask ?? 0;
+  return [item.id, {
+    id: item.id,
+    loadMask,
+    fatigueMask,
+    primaryZone: item.load[0] ?? '',
+    subgroup: item.subgroup ?? item.motion ?? '',
+    regionMask
+  }];
+}));
+
+export function muscleOverlapCost(first, second) {
+  if (!first || !second) return 0;
+  const a = first.loadMask !== undefined ? first : exerciseMuscleInfo.get(first.id);
+  const b = second.loadMask !== undefined ? second : exerciseMuscleInfo.get(second.id);
+  if (!a || !b) return 0;
+  let cost = 0;
+  if (a.id === b.id) cost += 14;
+  if (a.subgroup && a.subgroup === b.subgroup) cost += 3.5;
+  const sharedLoad = bitCount(a.loadMask & b.loadMask);
+  if (sharedLoad) {
+    const unionLoad = bitCount(a.loadMask | b.loadMask) || 1;
+    cost += sharedLoad * 1.4 + (sharedLoad / unionLoad) * 3.0;
+  }
+  if (a.primaryZone && a.primaryZone === b.primaryZone) cost += 2.2;
+  const extraFatigue = (a.fatigueMask & b.fatigueMask) & ~(a.loadMask & b.loadMask);
+  if (extraFatigue) cost += bitCount(extraFatigue) * 0.9;
+  if (a.regionMask && a.regionMask === b.regionMask) cost += 0.4;
+  return cost;
 }
 
 export function allowed(exercise, options, settings) {
@@ -359,6 +402,7 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
       // Keep the transition between opposite sides brief so paired unilateral sets stay cohesive.
       const rows = [firstRow, {...secondRow, rest: Math.min(secondRow.rest, 10)}];
       const regInfo = exerciseRegionInfo.get(item.id) ?? {list:[], mask:0};
+      const muscleInfo = exerciseMuscleInfo.get(item.id);
       const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
       const focusFit = focusFitScore(regInfo.list, focusSet);
       const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
@@ -378,6 +422,10 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
         level: Math.max(item.level, partner.level),
         regionList: regInfo.list,
         regionMask: regInfo.mask,
+        loadMask: muscleInfo.loadMask,
+        fatigueMask: muscleInfo.fatigueMask,
+        primaryZone: muscleInfo.primaryZone,
+        subgroup: muscleInfo.subgroup,
         gearMask: gMask,
         hasGear: gMask !== 0,
         gearAligned: gMask !== 0 && focusFit > 0,
@@ -396,6 +444,7 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
 
     const row = dose(item, settings, options);
     const regInfo = exerciseRegionInfo.get(item.id) ?? {list:[], mask:0};
+    const muscleInfo = exerciseMuscleInfo.get(item.id);
     const gMask = item.gear.reduce((bits, key) => bits | (gearBits[key] ?? 0), 0);
     const focusFit = focusFitScore(regInfo.list, focusSet);
     const levelFit = levelFitScore(item, settings.level, stretchMaxLevel);
@@ -418,6 +467,10 @@ function buildMoveUnits(main, options, settings, openings, closings, warmTimes, 
       level: item.level,
       regionList: regInfo.list,
       regionMask: regInfo.mask,
+      loadMask: muscleInfo.loadMask,
+      fatigueMask: muscleInfo.fatigueMask,
+      primaryZone: muscleInfo.primaryZone,
+      subgroup: muscleInfo.subgroup,
       gearMask: gMask,
       hasGear: gMask !== 0,
       gearAligned: gMask !== 0 && focusFit > 0,
@@ -451,11 +504,10 @@ function selectCandidateUnits(units) {
     add(unit);
   }
 
-  // Ensure coverage across type x posture-block x region buckets.
+  // Ensure coverage across type x posture-block x primary muscle zone buckets.
   const buckets = new Map();
   for (const unit of units) {
-    const primaryRegion = unit.regionList[0] ?? 'none';
-    const key = `${unit.type}:${unit.isUpright ? 'u' : 'f'}:${primaryRegion}`;
+    const key = `${unit.type}:${unit.isUpright ? 'u' : 'f'}:${unit.primaryZone || 'none'}`;
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(unit);
   }
@@ -483,84 +535,147 @@ function intensityWeight(unit) {
   return typeWeight + unit.level * 1.2 + (unit.item.jumps ? 0.8 : 0) + (unit.regionList.length >= 2 ? 0.3 : 0);
 }
 
-function orderBlockUnits(blockUnits, isUpright) {
-  if (blockUnits.length <= 1) return blockUnits;
+function poseTransitionCost(a, b, poseRank) {
+  if (!a || !b || a.pose === b.pose) return 0;
+  return 0.45 + 0.12 * Math.abs((poseRank[a.pose] ?? 9) - (poseRank[b.pose] ?? 9));
+}
+
+function arrangeUnitSequence(units, {prevUnit = null, poseRank, curve = false}) {
+  if (units.length <= 1) return [...units];
+  const intensities = curve ? units.map(intensityWeight) : null;
+  const minI = curve ? Math.min(...intensities) : 0;
+  const spanI = curve ? Math.max(0.001, Math.max(...intensities) - minI) : 1;
+  const normIntensity = unit => (intensityWeight(unit) - minI) / spanI;
+
+  const curveCost = (unit, pos, len) => {
+    if (!curve || len < 3) return 0;
+    const progress = pos / (len - 1);
+    const ideal = 1 - Math.abs(progress - 0.5) * 1.4;
+    return Math.abs(normIntensity(unit) - ideal) * 0.15;
+  };
+
+  const totalCost = seq => {
+    let cost = 0;
+    const n = seq.length;
+    if (prevUnit) {
+      cost += muscleOverlapCost(prevUnit, seq[0]);
+      if (prevUnit.isUpright === seq[0].isUpright) cost += poseTransitionCost(prevUnit, seq[0], poseRank);
+      if (n > 1) cost += muscleOverlapCost(prevUnit, seq[1]) * 0.35;
+    }
+    for (let i = 0; i < n; i++) {
+      cost += curveCost(seq[i], i, n);
+      if (i > 0) {
+        cost += muscleOverlapCost(seq[i - 1], seq[i]) + poseTransitionCost(seq[i - 1], seq[i], poseRank);
+      }
+      if (i > 1) {
+        cost += muscleOverlapCost(seq[i - 2], seq[i]) * 0.35;
+      }
+    }
+    return cost;
+  };
+
+  // Multi-start greedy across distinct starting units, then fast swap/relocate refinement.
+  const seenStart = new Set();
+  let bestSeq = null;
+  let bestScore = Infinity;
+
+  for (let start = 0; start < units.length; start++) {
+    const startKey = `${units[start].id}:${units[start].pose}`;
+    if (seenStart.has(startKey)) continue;
+    seenStart.add(startKey);
+
+    const remaining = units.filter((_, index) => index !== start);
+    const seq = [units[start]];
+    while (remaining.length) {
+      const prev = seq.at(-1);
+      const prev2 = seq.length >= 2 ? seq.at(-2) : prevUnit;
+      const pos = seq.length;
+      let pick = 0;
+      let pickCost = Infinity;
+      for (let i = 0; i < remaining.length; i++) {
+        const cand = remaining[i];
+        let step = muscleOverlapCost(prev, cand) + poseTransitionCost(prev, cand, poseRank) + curveCost(cand, pos, units.length);
+        if (prev2) step += muscleOverlapCost(prev2, cand) * 0.35;
+        if (step < pickCost) {
+          pickCost = step;
+          pick = i;
+        }
+      }
+      seq.push(remaining.splice(pick, 1)[0]);
+    }
+    const score = totalCost(seq);
+    if (score < bestScore) {
+      bestScore = score;
+      bestSeq = seq;
+    }
+  }
+
+  // Local search: swap and relocate moves to eliminate any remaining adjacent muscle overlap.
+  const hasAdjacentOverlap = seq => {
+    if (prevUnit && muscleOverlapCost(prevUnit, seq[0]) > 0) return true;
+    for (let i = 1; i < seq.length; i++) {
+      if (muscleOverlapCost(seq[i - 1], seq[i]) > 0) return true;
+    }
+    return false;
+  };
+  if (hasAdjacentOverlap(bestSeq)) {
+    for (let iter = 0; iter < 12; iter++) {
+      let improved = false;
+      for (let i = 0; i < bestSeq.length; i++) {
+        for (let j = i + 1; j < bestSeq.length; j++) {
+          const swapped = [...bestSeq];
+          [swapped[i], swapped[j]] = [swapped[j], swapped[i]];
+          const score = totalCost(swapped);
+          if (score + 1e-6 < bestScore) {
+            bestScore = score;
+            bestSeq = swapped;
+            improved = true;
+          }
+        }
+      }
+      if (bestSeq.length <= 20) {
+        for (let i = 0; i < bestSeq.length; i++) {
+          for (let j = 0; j < bestSeq.length; j++) {
+            if (i === j || j === i - 1) continue;
+            const relocated = [...bestSeq];
+            const [item] = relocated.splice(i, 1);
+            relocated.splice(j, 0, item);
+            const score = totalCost(relocated);
+            if (score + 1e-6 < bestScore) {
+              bestScore = score;
+              bestSeq = relocated;
+              improved = true;
+            }
+          }
+        }
+      }
+      if (!improved || !hasAdjacentOverlap(bestSeq)) break;
+    }
+  }
+
+  return bestSeq;
+}
+
+function orderBlockUnits(blockUnits, isUpright, prevUnit = null) {
+  if (!blockUnits.length) return [];
   const active = blockUnits.filter(unit => unit.type !== 'stretch');
   const stretches = blockUnits.filter(unit => unit.type === 'stretch');
   const poseRank = isUpright ? uprightPoseOrder : floorPoseOrder;
-
-  const arrangeGroup = (group, curve) => {
-    if (group.length <= 1) return group;
-    const byPose = new Map();
-    for (const unit of group) {
-      if (!byPose.has(unit.pose)) byPose.set(unit.pose, []);
-      byPose.get(unit.pose).push(unit);
-    }
-    const orderedPoses = [...byPose.keys()].sort((a,b) => (poseRank[a] ?? 9) - (poseRank[b] ?? 9));
-    return orderedPoses.flatMap(pose => {
-      const items = [...byPose.get(pose)];
-      if (items.length <= 1) return items;
-      if (curve) {
-        // Place lighter entry first, build intensity toward the middle, avoid consecutive identical exercises/regions.
-        const sorted = items.sort((a,b) => intensityWeight(a) - intensityWeight(b));
-        const peakOrder = [];
-        let left = 0;
-        let right = sorted.length - 1;
-        let toEnd = false;
-        const front = [];
-        const back = [];
-        while (left <= right) {
-          if (left === right) {
-            front.push(sorted[left]);
-            break;
-          }
-          if (!toEnd) {
-            front.push(sorted[left++]);
-            back.unshift(sorted[left++]);
-          } else {
-            front.push(sorted[right--]);
-            back.unshift(sorted[right--]);
-          }
-          toEnd = !toEnd;
-        }
-        peakOrder.push(...front, ...back);
-        return spreadRepeats(peakOrder);
-      }
-      return spreadRepeats(items);
-    });
-  };
-
-  return [...arrangeGroup(active, true), ...arrangeGroup(stretches, false)];
-}
-
-function spreadRepeats(units) {
-  if (units.length <= 2) return units;
-  const remaining = [...units];
-  const result = [remaining.shift()];
-  while (remaining.length) {
-    const prev = result.at(-1);
-    let bestIndex = 0;
-    let bestPenalty = Infinity;
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i];
-      let penalty = i * 0.15;
-      if (cand.id === prev.id) penalty += 10;
-      if (cand.regionMask && cand.regionMask === prev.regionMask) penalty += 2.5;
-      else if (cand.regionMask & prev.regionMask) penalty += 0.8;
-      if (penalty < bestPenalty) {
-        bestPenalty = penalty;
-        bestIndex = i;
-      }
-    }
-    result.push(...remaining.splice(bestIndex, 1));
-  }
-  return result;
+  const orderedActive = arrangeUnitSequence(active, {prevUnit, poseRank, curve: true});
+  const orderedStretches = arrangeUnitSequence(stretches, {
+    prevUnit: orderedActive.at(-1) ?? prevUnit,
+    poseRank,
+    curve: false
+  });
+  return [...orderedActive, ...orderedStretches];
 }
 
 function orderMainUnits(units) {
   const uprightUnits = units.filter(unit => unit.isUpright);
   const floorUnits = units.filter(unit => !unit.isUpright);
-  return [...orderBlockUnits(uprightUnits, true), ...orderBlockUnits(floorUnits, false)];
+  const orderedUpright = orderBlockUnits(uprightUnits, true, null);
+  const orderedFloor = orderBlockUnits(floorUnits, false, orderedUpright.at(-1) ?? null);
+  return [...orderedUpright, ...orderedFloor];
 }
 
 export function generate(options, settings, random = Math.random) {
@@ -595,16 +710,19 @@ export function generate(options, settings, random = Math.random) {
   for (const key of Object.keys(targetRatios)) targetRatios[key] /= ratioTotal;
 
   const focusRegions = goalSpec?.focusRegions ?? null;
+  const focusZoneMask = focusRegions
+    ? focusRegions.flatMap(region => regionZones[region]).reduce((bits, key) => bits | (zoneBits[key] ?? 0), 0)
+    : zoneKeys.reduce((bits, key) => bits | zoneBits[key], 0);
   const wantBalanceRegions = !focusRegions && selected.length > 0;
   const usableAlignedGearMask = moves.reduce((mask, move) => move.gearAligned ? (mask | move.gearMask) : mask, 0);
   const usableAnyGearMask = moves.reduce((mask, move) => mask | move.gearMask, 0);
-
-  const bitCount = mask => {
-    let n = 0;
-    let x = mask;
-    while (x) { n += x & 1; x >>= 1; }
-    return n;
-  };
+  const subgroupMap = new Map();
+  for (const move of moves) {
+    const key = move.subgroup || move.id;
+    if (!subgroupMap.has(key)) subgroupMap.set(key, subgroupMap.size);
+    move.subgroupIndex = subgroupMap.get(key);
+  }
+  const subgroupCount = subgroupMap.size;
 
   function scoreQuality(c) {
     const n = Math.max(1, c.rowCount);
@@ -613,7 +731,7 @@ export function generate(options, settings, random = Math.random) {
 
     // 1. Goal & regional focus / whole-body balance
     if (focusRegions) {
-      score += (c.focusSum / n) * 4.5;
+      score += (c.focusSum / n) * 5.2;
       if (focusRegions.length > 1) {
         const covered = focusRegions.filter(key => c.regionCounts[regionKeys.indexOf(key)] > 0).length;
         score += covered * 1.4;
@@ -646,11 +764,13 @@ export function generate(options, settings, random = Math.random) {
       score += Math.min(c.gearRowCount, cap) * 0.7;
     }
 
-    // 5. Variety, flow, goal bonus, posture economy, and deterministic randomness
-    score += (c.distinct / u) * 3.6;
+    // 5. Muscle-zone variety, anti-overlap flow, goal bonus, posture economy, and deterministic randomness
+    score += (c.distinct / u) * 3.4;
+    score += (c.distinctSubgroups / u) * 2.2;
+    score += bitCount(c.zoneMask & focusZoneMask) * 0.55;
     score += (c.goalBonusSum / n) * 1.6;
-    score -= (c.repeatPenalty / u) * 1.4;
-    score -= c.floorChanges * 0.65 + c.poseChanges * 0.22;
+    score -= (c.repeatPenalty / u) * 0.45;
+    score -= c.floorChanges * 0.65 + c.poseChanges * 0.1;
     score += (c.preference / u) * 1.5;
     return score;
   }
@@ -683,9 +803,10 @@ export function generate(options, settings, random = Math.random) {
   }
 
   let beam = [{
-    units: [], counts: new Uint8Array(moves.length), rowCount: 0, unitCount: 0, distinct: 0,
+    units: [], counts: new Uint8Array(moves.length), subgroupCounts: new Uint8Array(subgroupCount),
+    rowCount: 0, unitCount: 0, distinct: 0, distinctSubgroups: 0,
     types: 0, typeCount: 0, typeCounts: {strength:0, stretch:0, cardio:0},
-    regionCounts: [0, 0, 0], gearMask: 0, gearRowCount: 0,
+    regionCounts: [0, 0, 0], zoneMask: 0, gearMask: 0, gearRowCount: 0,
     focusSum: 0, levelFitSum: 0, goalBonusSum: 0, repeatPenalty: 0,
     time: 0, total: 0, floorChanges: 0, poseChanges: 0, preference: 0, quality: -Infinity
   }];
@@ -712,24 +833,23 @@ export function generate(options, settings, random = Math.random) {
         nextTypeCounts[move.type] += move.rowCount;
         const nextRegionCounts = [...candidate.regionCounts];
         for (const r of move.regionList) nextRegionCounts[regionKeys.indexOf(r)] += move.rowCount;
-        let stepRepeat = 0;
-        if (candidate.lastUnitId === move.id) stepRepeat += 3.0;
-        else if (candidate.lastRegionMask && move.regionMask && candidate.lastRegionMask === move.regionMask) stepRepeat += 0.9;
+        const stepRepeat = candidate.lastUnit ? muscleOverlapCost(candidate.lastUnit, move) : 0;
 
         const next = {
           parent: candidate,
           move,
           first,
           lastPose: move.pose,
-          lastUnitId: move.id,
-          lastRegionMask: move.regionMask,
+          lastUnit: move,
           rowCount,
           unitCount: candidate.unitCount + 1,
           distinct: candidate.distinct + Number(repetitions === 0),
+          distinctSubgroups: candidate.distinctSubgroups + Number(candidate.subgroupCounts[move.subgroupIndex] === 0),
           types: candidate.types | move.typeBit,
           typeCount: candidate.typeCount + Number(!(candidate.types & move.typeBit)),
           typeCounts: nextTypeCounts,
           regionCounts: nextRegionCounts,
+          zoneMask: candidate.zoneMask | move.loadMask,
           gearMask: candidate.gearMask | move.gearMask,
           gearRowCount: candidate.gearRowCount + (move.hasGear ? move.rowCount : 0),
           focusSum: candidate.focusSum + move.focusFit * move.rowCount,
@@ -753,7 +873,9 @@ export function generate(options, settings, random = Math.random) {
     beam = expanded.slice(0, comparisonBeamSize).map(({parent, move, ...state}) => {
       const counts = parent.counts.slice();
       counts[move.index]++;
-      return {...state, counts, units: [...parent.units, move]};
+      const subgroupCounts = parent.subgroupCounts.slice();
+      subgroupCounts[move.subgroupIndex]++;
+      return {...state, counts, subgroupCounts, units: [...parent.units, move]};
     });
     for (const candidate of beam) {
       if (!best || compareFinished(candidate, best) < 0) best = candidate;
@@ -976,8 +1098,19 @@ export function alternatives(rows, index, options, settings) {
     if (!candidatePartner) return true;
     return rightSidePartner.has(item.id) && allowed(exercises[candidatePartner], options, s);
   });
+  const firstIndex = isPaired ? Math.min(index, partnerIndex) : index;
+  const lastIndex = isPaired ? Math.max(index, partnerIndex) : index;
+  const prevNeighbor = firstIndex > 0 && isMainType(exercises[rows[firstIndex - 1].id].type)
+    ? exercises[rows[firstIndex - 1].id] : null;
+  const nextNeighbor = lastIndex + 1 < rows.length && isMainType(exercises[rows[lastIndex + 1].id].type)
+    ? exercises[rows[lastIndex + 1].id] : null;
   const rank = item => Number(item.pose === current.pose) * 4
-    + (isMainType(item.type) ? levelFitScore(item, s.level) + focusFitScore(exerciseRegions(item), focusSet) + (item.gear.length ? 1.2 : 0) : 0);
+    + (isMainType(item.type)
+      ? levelFitScore(item, s.level)
+        + focusFitScore(exerciseRegions(item), focusSet)
+        + (item.gear.length ? 1.2 : 0)
+        - (muscleOverlapCost(prevNeighbor, item) + muscleOverlapCost(nextNeighbor, item)) * 0.45
+      : 0);
   return candidates.map(item => {
     const row = dose(item, s, options);
     if (['warm','cool'].includes(current.type)) {
